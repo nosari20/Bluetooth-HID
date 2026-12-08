@@ -22,6 +22,8 @@ import com.fnosari.bluetoothhid.connectivity.hid.layouts.KeyboardLayout
 import com.fnosari.bluetoothhid.connectivity.hid.layouts.Layouts
 import com.fnosari.bluetoothhid.connectivity.hid.layouts.TextTyper
 import com.fnosari.bluetoothhid.connectivity.hid.layouts.TypedText
+import com.fnosari.bluetoothhid.connectivity.usb.UsbError
+import com.fnosari.bluetoothhid.connectivity.usb.UsbHidTransport
 import com.fnosari.bluetoothhid.model.Host
 import com.fnosari.bluetoothhid.model.TypingSpeed
 import com.fnosari.bluetoothhid.persistance.preferences.DataStorePreferencesProvider
@@ -46,6 +48,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Owns the HID connection so it survives activity changes. Activities start and bind it
@@ -59,6 +64,12 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
 
     companion object {
         private const val LOG_TAG = "HIDService"
+
+        /** [connect] address of the USB cable host (root helper). */
+        const val USB_ADDRESS = "usb"
+
+        /** How long a USB switch waits for the queue's all-keys-up before moving on. */
+        private const val DRAIN_TIMEOUT_MS = 1000L
 
         /** Call from a visible screen only (background service starts are not allowed). */
         fun start(context: Context) {
@@ -90,6 +101,29 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
     private val _events = MutableSharedFlow<TypingEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<TypingEvent> = _events.asSharedFlow()
 
+    private val _usbErrors = MutableSharedFlow<UsbError>(extraBufferCapacity = 4)
+    val usbErrors: SharedFlow<UsbError> = _usbErrors.asSharedFlow()
+
+    private val _usbRoleHint = MutableStateFlow(false)
+    val usbRoleHint: StateFlow<Boolean> = _usbRoleHint.asStateFlow()
+
+    // Main thread: which transport the user picked, the USB session, Bluetooth's own error.
+    private var activeTransport: Transport? = null
+    private var usb: UsbHidTransport? = null
+    private var bluetoothError: HIDDevice.HIDDeviceExitCode? = null
+
+    /**
+     * Where the queue's reports go: the USB transport while it is open, else Bluetooth.
+     * Switched only on [usbExecutor], after the queue drained, so the all-keys-up of a
+     * cancelled job reaches the host it was typing on.
+     */
+    private val usbSink = AtomicReference<UsbHidTransport?>(null)
+
+    /** Every transport start()/close() runs here: close() can block for seconds. */
+    private val usbExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "usb-transport").apply { isDaemon = true }
+    }
+
     @Volatile
     private var mouseButtons = 0
     private var closing = false
@@ -106,8 +140,12 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
                 // The profile proxy stays registered: on STATE_ON the system reconnects it,
                 // onServiceConnected registers the app again and onAppRegistered → Idle.
                 BluetoothAdapter.STATE_OFF -> {
+                    val code = HIDDevice.HIDDeviceExitCode.ERROR_BLUETOOTH_NOT_ENABLED
+                    bluetoothError = code
+                    if (bluetoothAction(BtEvent.AdapterOff) != BtAction.APPLY) return
                     queue.failJobs()
-                    _state.value = HIDState.Unavailable(HIDDevice.HIDDeviceExitCode.ERROR_BLUETOOTH_NOT_ENABLED)
+                    activeTransport = null
+                    _state.value = HIDState.Unavailable(code)
                 }
             }
         }
@@ -118,7 +156,7 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
         preferences = DataStorePreferencesProvider(this, scope)
         _layout.value = Layouts.byId(defaultLayoutId())
         device = HIDDevice(this, this)
-        queue = HIDReportQueue(device::sendReport, currentSpeed().delayMs)
+        queue = HIDReportQueue({ r -> usbSink.get()?.send(r) ?: device.sendReport(r) }, currentSpeed().delayMs)
         queue.start()
         ProcessLifecycleOwner.get().lifecycle.addObserver(visibilityObserver)
         scope.launch {
@@ -144,7 +182,14 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
         unregisterReceiver(adapterReceiver)
         _state.value = HIDState.Idle
         _typing.value = null
-        queue.stop()
+        if (usb != null) {
+            // stopUsb() drains the all-keys-up then closes, off main; stop the queue after it.
+            stopUsb()
+            usbExecutor.execute { queue.stop() }
+        } else {
+            queue.stop()
+        }
+        usbExecutor.shutdown()
         device.close()
         scope.cancel()
         super.onDestroy()
@@ -154,6 +199,8 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
 
     override fun onAppRegistered(registered: Boolean, pluggedDevice: BluetoothDevice?) {
         if (closing) return
+        if (registered) bluetoothError = null
+        if (bluetoothAction(BtEvent.AppRegistered(registered)) != BtAction.APPLY) return
         if (!registered) {
             if (_state.value !is HIDState.Unavailable) _state.value = HIDState.Idle
             return
@@ -168,10 +215,26 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
     }
 
     override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
+        val event = when (state) {
+            BluetoothProfile.STATE_CONNECTING -> BtEvent.HostConnecting
+            BluetoothProfile.STATE_CONNECTED -> BtEvent.HostConnected
+            BluetoothProfile.STATE_DISCONNECTED -> BtEvent.HostDisconnected
+            else -> return
+        }
+        when (bluetoothAction(event)) {
+            BtAction.APPLY -> Unit
+            BtAction.IGNORE -> return
+            BtAction.REFUSE -> {
+                // USB is the active host: a computer reconnecting over Bluetooth must not take over.
+                this.device.disconnect()
+                return
+            }
+        }
         val host = Host(device.address, device.name ?: device.address)
         when (state) {
             BluetoothProfile.STATE_CONNECTING -> _state.value = HIDState.Connecting(host)
             BluetoothProfile.STATE_CONNECTED -> {
+                activeTransport = Transport.BLUETOOTH
                 _state.value = HIDState.Connected(host)
                 preferences.write(Preferences.LAST_HOST, host.address)
                 _layout.value = layoutFor(host.address)
@@ -179,6 +242,7 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
             BluetoothProfile.STATE_DISCONNECTED -> {
                 // host lost while typing → Failed(index) so the user can resume
                 queue.failJobs()
+                activeTransport = null
                 if (_state.value !is HIDState.Unavailable) _state.value = HIDState.Idle
                 _layout.value = Layouts.byId(defaultLayoutId())
             }
@@ -187,6 +251,8 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
 
     override fun onError(code: HIDDevice.HIDDeviceExitCode) {
         Log.d(LOG_TAG, "HID error $code")
+        bluetoothError = code
+        if (bluetoothAction(BtEvent.Error(code)) != BtAction.APPLY) return
         _state.value = HIDState.Unavailable(code)
     }
 
@@ -202,13 +268,104 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
         device.bondedDevices().map { Host(it.address, it.name ?: it.address) }.sortedBy { it.name }
 
     fun connect(address: String) {
+        if (address == USB_ADDRESS) {
+            connectUsb()
+            return
+        }
+        if (activeTransport == Transport.USB) stopUsb()
         val target = device.bondedDevices().firstOrNull { it.address == address } ?: return
         device.connect(target)
     }
 
     fun disconnect() {
+        if (activeTransport == Transport.USB) {
+            stopUsb()
+            return
+        }
         queue.cancelJobs()
         device.disconnect()
+    }
+
+    // ---- USB (root helper) ----
+
+    private fun usbHost(): Host = Host(USB_ADDRESS, getString(R.string.usb_host_name))
+
+    private fun bluetoothAction(event: BtEvent): BtAction =
+        TransportPolicy.onBluetoothEvent(activeTransport, event)
+
+    private fun connectUsb() {
+        if (closing || usb != null) return
+        val current = _state.value
+        if (current is HIDState.Connected || current is HIDState.Connecting) {
+            queue.cancelJobs()
+            device.disconnect()
+        }
+        activeTransport = Transport.USB
+        _usbRoleHint.value = false
+        _state.value = HIDState.Connecting(usbHost())
+        lateinit var transport: UsbHidTransport
+        transport = UsbHidTransport(
+            UsbHidTransport.suCommand(applicationInfo.sourceDir),
+            mainExecutor,
+            usbListener { transport }
+        )
+        usb = transport
+        usbExecutor.execute {
+            queue.awaitIdle(DRAIN_TIMEOUT_MS)   // Bluetooth's all-keys-up goes out first
+            usbSink.set(transport)
+            transport.start()
+        }
+    }
+
+    /** Callbacks from a transport that is no longer [usb] (late, after a stop) are dropped. */
+    private fun usbListener(owner: () -> UsbHidTransport) = object : UsbHidTransport.Listener {
+        private fun current() = !closing && usb === owner()
+
+        override fun onReady() {
+            Log.d(LOG_TAG, "USB helper ready")
+        }
+
+        override fun onConfigured(configured: Boolean) {
+            if (!current()) return
+            if (configured) {
+                _state.value = HIDState.Connected(usbHost())
+                _layout.value = layoutFor(USB_ADDRESS)
+            } else {
+                queue.failJobs()
+                _state.value = HIDState.Connecting(usbHost())
+            }
+        }
+
+        override fun onRoleHint() {
+            if (current()) _usbRoleHint.value = true
+        }
+
+        override fun onFatal(error: UsbError) {
+            if (!current()) return
+            Log.d(LOG_TAG, "USB fatal $error")
+            queue.failJobs()
+            stopUsb()
+            _usbErrors.tryEmit(error)
+        }
+    }
+
+    /**
+     * Ends the USB session. Order (no stuck keys): cancel the jobs now; on [usbExecutor]
+     * wait for the queue to send its all-keys-up through the still-open transport, then
+     * route reports back to Bluetooth and close the helper.
+     */
+    private fun stopUsb() {
+        val transport = usb ?: return
+        queue.cancelJobs()
+        usb = null
+        activeTransport = null
+        usbExecutor.execute {
+            queue.awaitIdle(DRAIN_TIMEOUT_MS)
+            usbSink.compareAndSet(transport, null)
+            transport.close()
+        }
+        _state.value = TransportPolicy.stateAfterUsb(bluetoothError)
+        _layout.value = Layouts.byId(defaultLayoutId())
     }
 
     fun setLayoutForCurrentHost(layoutId: String) {
