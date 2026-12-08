@@ -9,6 +9,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Keyboard screen fits smaller phones: special keys take two rows (modifiers, then navigation / F1–F12 / shortcuts / media picked from a menu) so the text field stays usable with the phone keyboard open; Clear is an ✕ in the field; the mode buttons no longer wrap.
 
 ### Fixed
+- Android 13: the app briefly showed "registration failed" at start although Bluetooth worked (the system reports a failure, then registers the app). A failure is now reported only if registration does not follow within 3 s.
+- Hosts: a computer paired while the screen is open now appears without leaving the screen.
 - Scan & type crashed on Android 17 as soon as the camera opened (CameraX 1.5 did not know a new dynamic-range profile); CameraX is now 1.7.0.
 - USB mode on Windows PCs with an ADB driver installed for the phone: the driver took over the whole phone, so the keyboard never appeared. While USB mode is active the phone now uses the generic composite-gadget USB ID (1d6b:0104), and its own ID comes back when USB mode stops. adb keeps working.
 

@@ -1,5 +1,11 @@
 package com.fnosari.bluetoothhid.activities.main.screens
 
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.DisposableEffect
+import android.content.IntentFilter
+import android.content.Context
+import android.content.BroadcastReceiver
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -67,7 +73,20 @@ fun DevicesScreen(navController: NavController) {
         hosts = service?.bondedHosts() ?: emptyList()
         rooted = isRootDetected(context)
     }
-    LaunchedEffect(service) { hosts = service?.bondedHosts() ?: emptyList() }
+    // A computer that pairs while this screen is open: reload on bond changes, and on any
+    // connection change (a fresh pairing is followed by the host connecting).
+    LaunchedEffect(service, state) { hosts = service?.bondedHosts() ?: emptyList() }
+    DisposableEffect(service) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                hosts = service?.bondedHosts() ?: emptyList()
+            }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
 
     val connectedAddress = (state as? HIDState.Connected)?.host?.address
     val connectingAddress = (state as? HIDState.Connecting)?.host?.address
