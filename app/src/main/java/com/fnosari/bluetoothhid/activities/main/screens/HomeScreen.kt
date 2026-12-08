@@ -43,6 +43,7 @@ import com.fnosari.bluetoothhid.activities.presenter.PresenterActivity
 import com.fnosari.bluetoothhid.activities.scan.ScanActivity
 import com.fnosari.bluetoothhid.activities.settings.SettingsActivity
 import com.fnosari.bluetoothhid.connectivity.hid.HIDDevice.HIDDeviceExitCode
+import com.fnosari.bluetoothhid.services.HIDService
 import com.fnosari.bluetoothhid.services.HIDState
 import com.fnosari.bluetoothhid.ui.components.LayoutChip
 import com.fnosari.bluetoothhid.ui.components.connectionState
@@ -90,6 +91,11 @@ fun HomeScreen(navController: NavController) {
                         when (state) {
                             is HIDState.Connected -> OutlinedButton(onClick = { service?.disconnect() }) {
                                 Text(stringResource(R.string.home_disconnect))
+                            }
+                            is HIDState.Connecting -> if (state.host.address == HIDService.USB_ADDRESS) {
+                                OutlinedButton(onClick = { service?.disconnect() }) {
+                                    Text(stringResource(R.string.typing_cancel))
+                                }
                             }
                             is HIDState.Unavailable -> if (state.code == HIDDeviceExitCode.ERROR_BLUETOOTH_NOT_ENABLED) {
                                 Button(onClick = { enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }) {
