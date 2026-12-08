@@ -7,6 +7,7 @@ import com.fnosari.bluetoothhid.R
 import com.fnosari.bluetoothhid.connectivity.hid.HIDDevice.HIDDeviceExitCode
 import com.fnosari.bluetoothhid.connectivity.hid.layouts.KeyboardLayout
 import com.fnosari.bluetoothhid.connectivity.hid.layouts.UsLayout
+import com.fnosari.bluetoothhid.connectivity.usb.UsbError
 import com.fnosari.bluetoothhid.services.HIDService
 import com.fnosari.bluetoothhid.services.HIDState
 import com.fnosari.bluetoothhid.services.TypingProgress
@@ -18,6 +19,11 @@ fun HIDService?.connectionState(): HIDState =
 @Composable
 fun HIDService?.currentLayout(): KeyboardLayout =
     this?.layout?.collectAsStateWithLifecycle()?.value ?: UsLayout
+
+/** Last USB failure ([HIDService.usbError]); null when none or not bound. */
+@Composable
+fun HIDService?.usbError(): UsbError? =
+    this?.usbError?.collectAsStateWithLifecycle()?.value
 
 @Composable
 fun HIDService?.typingProgress(): TypingProgress? =
@@ -40,4 +46,12 @@ fun errorLabel(code: HIDDeviceExitCode): Int = when (code) {
     HIDDeviceExitCode.ERROR_HID_REGISTER_FAILED -> R.string.error_hid_register_failed
     HIDDeviceExitCode.ERROR_HID_NOT_CONNECTED -> R.string.error_hid_not_connected
     HIDDeviceExitCode.ERROR_HID_SEND_FAILED -> R.string.error_hid_send_failed
+}
+
+@StringRes
+fun usbErrorLabel(error: UsbError): Int = when (error) {
+    UsbError.NO_ROOT -> R.string.error_usb_no_root
+    UsbError.NO_HID_GADGET -> R.string.error_usb_no_hid_gadget
+    UsbError.SETUP_FAILED -> R.string.error_usb_setup_failed
+    UsbError.HELPER_DIED -> R.string.error_usb_helper_died
 }

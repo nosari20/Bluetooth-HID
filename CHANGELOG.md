@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-08
+
+### Added
+- USB mode for rooted phones: type, move the pointer and present over a USB cable (computers and OTG phones). Hidden when no root is detected; needs a kernel with USB HID gadget support.
+- Release workflow: pushing a `v*` tag builds the signed release APK and attaches it to a GitHub release.
+
+### Fixed
+- Report queue: a cancel or failure that arrived while a job was sending its last report stayed pending and could stop the sending thread on the next mouse report, so nothing more was sent until the app restarted, or cancel the next text sent (Bluetooth too). Such stale requests are now dropped once no job is queued.
+
 ## [1.0.1] - 2026-10-10
 
 ### Changed
@@ -29,6 +38,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Foreground service keeping the connection across screens; auto-reconnect to the last host; follows Bluetooth on/off.
 - English and French UI; per-app language setting.
 
-[Unreleased]: ../../compare/v1.0.1...HEAD
+[Unreleased]: ../../compare/v1.1.0...HEAD
+[1.1.0]: ../../compare/v1.0.1...v1.1.0
 [1.0.1]: ../../compare/v1.0.0...v1.0.1
 [1.0.0]: ../../releases/tag/v1.0.0

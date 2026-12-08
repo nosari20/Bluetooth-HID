@@ -44,6 +44,7 @@ class HIDReportQueue(private val sender: ReportSender, @Volatile var delayMs: Lo
     private var failRequested = false
     private var stopped = false
     private var running = false
+    private var idle = false   // worker parked with nothing to send
     private var thread: Thread? = null
 
     val isBusy: Boolean get() = synchronized(lock) { jobs.isNotEmpty() }
@@ -113,6 +114,23 @@ class HIDReportQueue(private val sender: ReportSender, @Volatile var delayMs: Lo
         }
     }
 
+    /**
+     * Waits until the worker has nothing left to send and no send in flight (e.g. the
+     * all-keys-up after [cancelJobs] went out). False on timeout or when not running.
+     */
+    fun awaitIdle(timeoutMs: Long): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
+        synchronized(lock) {
+            while (running) {
+                if (idle && pointer.isEmpty() && jobs.isEmpty()) return true
+                val left = (deadline - System.nanoTime()) / 1_000_000
+                if (left <= 0) return false
+                lock.wait(left)
+            }
+            return false
+        }
+    }
+
     fun cancelJobs() {
         synchronized(lock) {
             if (jobs.isNotEmpty()) cancelRequested = true
@@ -128,9 +146,14 @@ class HIDReportQueue(private val sender: ReportSender, @Volatile var delayMs: Lo
             var failed = false
 
             synchronized(lock) {
+                if (pointer.isEmpty() && jobs.isEmpty()) {
+                    idle = true
+                    lock.notifyAll()
+                }
                 while (running && pointer.isEmpty() && jobs.isEmpty()) lock.wait()
+                idle = false
                 if (!running) return
-                if (cancelRequested || failRequested) {
+                if (jobs.isNotEmpty() && (cancelRequested || failRequested)) {
                     failed = failRequested
                     cancelled = jobs.toList()
                     jobs.clear()
@@ -164,6 +187,7 @@ class HIDReportQueue(private val sender: ReportSender, @Volatile var delayMs: Lo
                     val all = jobs.toList()
                     jobs.clear()
                     cancelRequested = false
+                    failRequested = false
                     all.filter { it !== current }
                 }
                 current.listener?.onFinished(JobResult.Failed(current.index))
@@ -175,7 +199,14 @@ class HIDReportQueue(private val sender: ReportSender, @Volatile var delayMs: Lo
             current.index++
             current.listener?.onProgress(current.index, current.reports.size)
             if (current.index == current.reports.size) {
-                synchronized(lock) { jobs.removeFirst() }
+                synchronized(lock) {
+                    jobs.removeFirst()
+                    // A cancel/fail aimed at the job that just completed must not hit the next one.
+                    if (jobs.isEmpty()) {
+                        cancelRequested = false
+                        failRequested = false
+                    }
+                }
                 current.listener?.onFinished(JobResult.Completed)
             }
             pause()

@@ -43,11 +43,14 @@ import com.fnosari.bluetoothhid.activities.presenter.PresenterActivity
 import com.fnosari.bluetoothhid.activities.scan.ScanActivity
 import com.fnosari.bluetoothhid.activities.settings.SettingsActivity
 import com.fnosari.bluetoothhid.connectivity.hid.HIDDevice.HIDDeviceExitCode
+import com.fnosari.bluetoothhid.services.HIDService
 import com.fnosari.bluetoothhid.services.HIDState
 import com.fnosari.bluetoothhid.ui.components.LayoutChip
 import com.fnosari.bluetoothhid.ui.components.connectionState
 import com.fnosari.bluetoothhid.ui.components.currentLayout
 import com.fnosari.bluetoothhid.ui.components.errorLabel
+import com.fnosari.bluetoothhid.ui.components.usbError
+import com.fnosari.bluetoothhid.ui.components.usbErrorLabel
 import com.fnosari.bluetoothhid.ui.layouts.BasicLayoutWithTopBar
 import com.fnosari.bluetoothhid.utils.rememberHIDService
 
@@ -57,6 +60,7 @@ fun HomeScreen(navController: NavController) {
     val service = rememberHIDService()
     val state = service.connectionState()
     val layout = service.currentLayout()
+    val usbError = service.usbError()
     val enableBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         service?.retry()
     }
@@ -83,6 +87,9 @@ fun HomeScreen(navController: NavController) {
                         is HIDState.Unavailable -> stringResource(errorLabel(state.code))
                     }
                     Text(text, style = MaterialTheme.typography.titleMedium)
+                    usbError?.let {
+                        Text(stringResource(usbErrorLabel(it)), color = MaterialTheme.colorScheme.error)
+                    }
                     if (state is HIDState.Connected) {
                         LayoutChip(layout) { service?.setLayoutForCurrentHost(it) }
                     }
@@ -90,6 +97,11 @@ fun HomeScreen(navController: NavController) {
                         when (state) {
                             is HIDState.Connected -> OutlinedButton(onClick = { service?.disconnect() }) {
                                 Text(stringResource(R.string.home_disconnect))
+                            }
+                            is HIDState.Connecting -> if (state.host.address == HIDService.USB_ADDRESS) {
+                                OutlinedButton(onClick = { service?.disconnect() }) {
+                                    Text(stringResource(R.string.typing_cancel))
+                                }
                             }
                             is HIDState.Unavailable -> if (state.code == HIDDeviceExitCode.ERROR_BLUETOOTH_NOT_ENABLED) {
                                 Button(onClick = { enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }) {

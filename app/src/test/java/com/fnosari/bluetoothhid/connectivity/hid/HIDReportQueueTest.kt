@@ -3,6 +3,7 @@ package com.fnosari.bluetoothhid.connectivity.hid
 import com.fnosari.bluetoothhid.connectivity.hid.HIDReportQueue.JobResult
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Collections
@@ -146,5 +147,112 @@ class HIDReportQueueTest {
         q.submitJob(keys(3), rec)
         assertEquals(JobResult.Cancelled, rec.await())
         assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun awaitIdleReturnsOnlyAfterCancelReleaseWasSent() {
+        lateinit var q: HIDReportQueue
+        q = HIDReportQueue({
+            if (it == HIDReport.Keyboard.RELEASE) Thread.sleep(100)   // slow all-up
+            sent += it
+            true
+        }, delayMs = 1).also { queue = it }
+        q.start()
+        q.submitJob(keys(2000))
+        while (sent.size < 5) Thread.sleep(1)
+        q.cancelJobs()
+        assertTrue(q.awaitIdle(2000))
+        assertEquals(HIDReport.Keyboard.RELEASE, sent.last())
+        val size = sent.size
+        Thread.sleep(50)
+        assertEquals(size, sent.size)
+    }
+
+    @Test
+    fun awaitIdleTimesOutWhileSending() {
+        val gate = CountDownLatch(1)
+        val q = HIDReportQueue({ gate.await(); sent += it; true }, delayMs = 0).also { queue = it }
+        q.start()
+        q.submit(HIDReport.Mouse(0, 1, 1))
+        assertFalse(q.awaitIdle(100))
+        gate.countDown()
+        assertTrue(q.awaitIdle(2000))
+    }
+
+    @Test
+    fun awaitIdleOnIdleQueueReturnsAtOnce() {
+        val q = HIDReportQueue({ sent += it; true }, delayMs = 0).also { queue = it }
+        q.start()
+        assertTrue(q.awaitIdle(1000))
+    }
+
+    @Test
+    fun failJobsDuringFailingSendDoesNotKillWorker() {
+        lateinit var q: HIDReportQueue
+        q = HIDReportQueue({
+            if (it is HIDReport.Keyboard && it != HIDReport.Keyboard.RELEASE) {
+                q.failJobs()   // link lost while this send is failing
+                false
+            } else {
+                sent += it
+                true
+            }
+        }, delayMs = 0).also { queue = it }
+        q.start()
+        val rec = Recorder()
+        q.submitJob(keys(3), rec)
+        assertEquals(JobResult.Failed(0), rec.await())
+        val mouse = HIDReport.Mouse(0, 2, 2)
+        q.submit(mouse)
+        assertTrue(q.awaitIdle(2000))
+        assertTrue(sent.contains(mouse))
+    }
+
+    private val lastKey = HIDReport.Keyboard(0, listOf(HIDKeys.ENTER))
+
+    /** Queue whose sender calls [action] while the job's last report is being sent. */
+    private fun queueActingOnLastReport(action: (HIDReportQueue) -> Unit): HIDReportQueue {
+        lateinit var q: HIDReportQueue
+        q = HIDReportQueue({
+            if (it == lastKey) action(q)
+            sent += it
+            true
+        }, delayMs = 0).also { queue = it }
+        q.start()
+        return q
+    }
+
+    @Test
+    fun cancelDuringLastReportDoesNotKillWorker() {
+        val q = queueActingOnLastReport { it.cancelJobs() }
+        val rec = Recorder()
+        q.submitJob(keys(2) + lastKey, rec)
+        assertEquals(JobResult.Completed, rec.await())
+        val mouse = HIDReport.Mouse(0, 3, 3)
+        q.submit(mouse)
+        assertTrue(q.awaitIdle(2000))
+        assertTrue(sent.contains(mouse))
+    }
+
+    @Test
+    fun failDuringLastReportDoesNotCancelNextJob() {
+        val q = queueActingOnLastReport { it.failJobs() }
+        val first = Recorder()
+        q.submitJob(keys(2) + lastKey, first)
+        assertEquals(JobResult.Completed, first.await())
+        val second = Recorder()
+        q.submitJob(keys(3), second)
+        assertEquals(JobResult.Completed, second.await())
+    }
+
+    @Test
+    fun cancelDuringLastReportDoesNotCancelNextJob() {
+        val q = queueActingOnLastReport { it.cancelJobs() }
+        val first = Recorder()
+        q.submitJob(keys(2) + lastKey, first)
+        assertEquals(JobResult.Completed, first.await())
+        val second = Recorder()
+        q.submitJob(keys(3), second)
+        assertEquals(JobResult.Completed, second.await())
     }
 }

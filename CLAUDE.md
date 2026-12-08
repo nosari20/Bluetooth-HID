@@ -24,6 +24,8 @@ Windows: if a build fails with `AccessDeniedException` / `Unable to delete direc
   - `HIDReportQueue` — single worker thread, pacing, retry, cancel/fail, mouse coalescing
   - `layouts/` — `KeyboardLayout` tables (us, fr-win, fr-linux, fr-mac) + `TextTyper`
   - `PresenterKeys`
+- `connectivity/usb/` — USB HID mode for rooted phones: `UsbDescriptors`, `UsbFrame`, `UsbReportRouter` (keyboard → boot node, mouse/consumer → pointer node), `HelperMessage`/`UsbError`, `UsbGadgetScript` (configfs setup), `RetryBudget`/`ReSetupPacer`; `UsbRootHelper` runs as root via `su` + `app_process`; `UsbHidTransport` is the app-side transport. Root presence: `utils/RootDetector` (never runs `su`) + `RootCheck`.
+- `services/TransportPolicy` — Bluetooth vs USB selection and which Bluetooth events apply, are ignored or refused during a USB session.
 - `services/HIDService` — owns `HIDDevice` + queue; exposes `StateFlow`s; activities bind via `utils/rememberHIDService()`.
 - `persistance/preferences/` — `PreferencesProvider` + DataStore impl; keys in `Preferences`.
 - `ui/components/` shared composables, `ui/layouts/BasicLayoutWithTopBar`, `utils/` pure helpers.
@@ -44,8 +46,11 @@ Windows: if a build fails with `AccessDeniedException` / `Unable to delete direc
 ## Gotchas
 
 - `HIDService` is a plain (not foreground) service: no notification, no foreground-service permission, nothing to declare on Play. Screens start and bind it via `rememberHIDService()`; it stops when idle with no screen visible (`ServicePolicy`, unit-tested). Consequence (measured, Android's `HidDeviceService.unregisterAppUid`): ~15 s after the app leaves the foreground the system unregisters the HID app and the host disconnects; returning re-registers and auto-reconnects. Keeping the host connected in the background would need a `connectedDevice` foreground service again, plus a Play declaration and video.
+- Android's USB HAL may rebuild the gadget (USB mode change, replug) and drop our `hid.bthid_*` functions; the helper re-applies setup (max 3/min).
+- USB mode needs `CONFIG_USB_CONFIGFS_F_HID`; most stock kernels lack it → `NO_HID_GADGET`.
 - System "touch feedback" off silences `performHapticFeedback`; Presenter uses `SlideVibrator` (media usage) instead.
 - A host paired while another HID app was active keeps that app's descriptor → reports ignored. Fix: unpair on both sides, pair again.
+- Never read /dev/hidgN: a read blocked across a UDC unbind/rebind panics GKI 6.6 kernels (f_hidg_read list corruption). The USB keyboard descriptor has no LED output report for that reason.
 - `DataStorePreferencesProvider` reads with `runBlocking` (ClassLock pattern) — fine for small reads, avoid in hot paths.
 
 Design history: `docs/superpowers/specs/` and `docs/superpowers/plans/` (historical, don't rewrite).

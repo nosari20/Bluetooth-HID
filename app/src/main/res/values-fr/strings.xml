@@ -106,4 +106,12 @@
     <string name="language_fr">Français</string>
     <string name="settings_about">À propos</string>
     <string name="settings_version">Version %1$s</string>
+    <string name="usb_host_name">Câble USB</string>
+    <string name="usb_section">USB (root)</string>
+    <string name="usb_waiting">En attente du câble…</string>
+    <string name="usb_role_hint">Rien ne se passe ? Sur l\'autre appareil, activez l\'hôte USB (OTG) ou choisissez ce téléphone comme périphérique USB.</string>
+    <string name="error_usb_no_root">L\'accès root a été refusé ou n\'est pas disponible.</string>
+    <string name="error_usb_no_hid_gadget">Le noyau de ce téléphone ne peut pas servir de clavier USB (pas de support HID gadget).</string>
+    <string name="error_usb_setup_failed">Impossible de configurer le port USB en clavier. Débranchez, rebranchez et réessayez.</string>
+    <string name="error_usb_helper_died">La connexion USB s\'est arrêtée de façon inattendue.</string>
 </resources>
