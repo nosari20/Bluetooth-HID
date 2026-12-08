@@ -9,9 +9,11 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.system.exitProcess
@@ -27,7 +29,9 @@ import kotlin.system.exitProcess
  *
  * Threads (all but main are daemons): main reads stdin; a watcher polls the UDC
  * state and our config links; a reader discards keyboard LED reports; a writer
- * thread does each `write()` so a host that stops reading only costs a 1 s timeout.
+ * thread does each `write()` with a 1 s timeout; while a timed-out write is still
+ * blocked (host not reading) later frames get `ERR write timeout` at once.
+ * Any throwable on any thread ends the helper through [fail], never past cleanup.
  *
  * Exit: stdin EOF, a bad frame, a stdout write failure (app gone) or a fatal error
  * all go through [finish]/[fail], which run [cleanup] (keys up, role restore,
@@ -40,6 +44,8 @@ object UsbRootHelper {
     private const val POLL_MS = 500L
     private const val ROLE_HINT_AFTER_MS = 10_000L
     private const val SCRIPT_TIMEOUT_MS = 20_000L
+    private const val NODE_WAIT_MS = 2_000L
+    private const val NODE_POLL_MS = 50L
     private const val CONFIGURED = "configured"
 
     private data class Nodes(val keyboard: String, val pointer: String)
@@ -54,15 +60,30 @@ object UsbRootHelper {
     @Volatile private var nodes: Nodes? = null
     @Volatile private var role: RoleResult = RoleResult.Unavailable
     @Volatile private var stopping = false
+    /** A re-setup is removing and recreating our functions: the nodes are going away. */
+    @Volatile private var reconfiguring = false
     private var cleaned = false                  // lifecycleLock
-    private var writer: ExecutorService = newWriter()   // writeLock
+    private val writer: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "usb-helper-write").apply { isDaemon = true }
+    }
+    /** A write that timed out and is still blocked in the kernel; no new write until it ends. */
+    private var stuck: Future<*>? = null          // writeLock
     private val budget = RetryBudget(clock = System::currentTimeMillis)
 
     @JvmStatic
     fun main(args: Array<String>) {
         System.setOut(System.err)
-        Runtime.getRuntime().addShutdownHook(Thread({ cleanup() }, "usb-helper-hook"))
+        Runtime.getRuntime().addShutdownHook(Thread({ bestEffort("hook") { cleanup() } }, "usb-helper-hook"))
+        // An uncaught throwable would make app_process SIGKILL us, skipping cleanup.
+        try {
+            serve()
+        } catch (t: Throwable) {
+            log("main: $t")
+            fail(UsbError.SETUP_FAILED)
+        }
+    }
 
+    private fun serve() {
         val (code, out) = runScript(UsbGadgetScript.setup())
         if (code != 0) fail(UsbGadgetScript.exitToError(code))
         gadget = UsbGadgetScript.parseGadget(out) ?: fail(UsbError.SETUP_FAILED)
@@ -82,6 +103,10 @@ object UsbRootHelper {
                 emit(HelperMessage.Err("bad frame"))
                 finish(1)
             } ?: finish(0)
+            if (stopping || reconfiguring) {
+                emit(HelperMessage.Err("gadget busy"))
+                continue
+            }
             val routed = UsbReportRouter.route(frame)
             val current = nodes ?: finish(1)
             val path = if (routed.node == UsbNode.KEYBOARD) current.keyboard else current.pointer
@@ -125,23 +150,31 @@ object UsbRootHelper {
             if (cleaned) return
             cleaned = true
             stopping = true
-            nodes?.let { write(it.keyboard, ByteArray(UsbDescriptors.KEYBOARD_REPORT_LENGTH)) }
-            (role as? RoleResult.Switched)?.let { runScript(UsbGadgetScript.restoreRole(it.portDir, it.previousRole)) }
-            gadget?.let { runScript(UsbGadgetScript.teardown(it.dir, it.configDir, it.udc)) }
+            // Skipped (immediate timeout) if a write is stuck; teardown then releases the keys.
+            bestEffort("keys up") { nodes?.let { write(it.keyboard, ByteArray(UsbDescriptors.KEYBOARD_REPORT_LENGTH)) } }
+            bestEffort("restore role") {
+                (role as? RoleResult.Switched)?.let { runScript(UsbGadgetScript.restoreRole(it.portDir, it.previousRole)) }
+            }
+            bestEffort("teardown") { gadget?.let { runScript(UsbGadgetScript.teardown(it.dir, it.configDir, it.udc)) } }
         }
     }
 
-    /** One `write()` of [bytes] to [path], done on the writer thread; null on success, else the ERR reason. */
+    /**
+     * One `write()` of [bytes] to [path], done on the writer thread; null on success, else the ERR reason.
+     * Opened without CREATE: a missing node must fail, never become a regular file in /dev.
+     */
     private fun write(path: String, bytes: ByteArray): String? = synchronized(writeLock) {
-        val future = writer.submit { FileOutputStream(path).use { it.write(bytes) } }
+        if (stuck?.isDone == false) return@synchronized "write timeout"
+        stuck = null
+        val future = writer.submit {
+            Files.newOutputStream(Paths.get(path), StandardOpenOption.WRITE).use { it.write(bytes) }
+        }
         try {
             future.get(WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             null
         } catch (e: TimeoutException) {
-            // The stuck thread stays blocked in write(); leave it and use a fresh one.
-            future.cancel(true)
-            writer.shutdownNow()
-            writer = newWriter()
+            // cancel() can't unblock a native write; keep it as the one outstanding write.
+            stuck = future
             "write timeout"
         } catch (e: ExecutionException) {
             log("write $path: ${e.cause}")
@@ -156,6 +189,7 @@ object UsbRootHelper {
         var lastState: String? = null
         var everConfigured = false
         var hinted = false
+        val pacer = ReSetupPacer()
         while (!stopping) {
             Thread.sleep(POLL_MS)
             val g = gadget ?: continue
@@ -171,7 +205,7 @@ object UsbRootHelper {
                 hinted = true
                 emit(HelperMessage.RoleHint)
             }
-            if (!linked(g)) reSetup()
+            if (pacer.onPoll(linked(g), System.currentTimeMillis())) reSetup()
         }
     }
 
@@ -180,14 +214,20 @@ object UsbRootHelper {
             if (cleaned) return
             if (!budget.tryAcquire()) return@synchronized false
             log("links gone, setting up again")
-            val (code, out) = runScript(UsbGadgetScript.setup())
-            val g = if (code == 0) UsbGadgetScript.parseGadget(out) else null
-            val n = g?.let(::resolveNodes)
-            if (g != null) gadget = g
-            if (n != null) nodes = n
-            // A failed attempt is retried on the next poll, within the budget.
-            log("re-setup exit $code, nodes $n")
-            true
+            reconfiguring = true
+            try {
+                val (code, out) = runScript(UsbGadgetScript.setup())
+                val g = if (code == 0) UsbGadgetScript.parseGadget(out) else null
+                val n = g?.let(::resolveNodes)
+                if (g != null) gadget = g
+                if (n != null) nodes = n
+                log("re-setup exit $code, nodes $n")
+                // A failed setup is retried when the pacer allows, within the budget; a
+                // successful one whose /dev nodes never appear can't be retried (links exist).
+                g == null || n != null
+            } finally {
+                reconfiguring = false
+            }
         }
         if (!ok) fail(UsbError.SETUP_FAILED)
     }
@@ -201,6 +241,12 @@ object UsbRootHelper {
         fun node(func: String) = UsbGadgetScript.resolveNode(readTrimmed("${g.dir}/functions/$func/dev") ?: "", hidg)
         val kbd = node(UsbGadgetScript.FUNC_KBD) ?: return null
         val ptr = node(UsbGadgetScript.FUNC_PTR) ?: return null
+        // sysfs knows the node before ueventd has created /dev/hidgN.
+        val deadline = System.currentTimeMillis() + NODE_WAIT_MS
+        while (!(File(kbd).exists() && File(ptr).exists())) {
+            if (System.currentTimeMillis() >= deadline) return null
+            Thread.sleep(NODE_POLL_MS)
+        }
         return Nodes(kbd, ptr)
     }
 
@@ -251,16 +297,24 @@ object UsbRootHelper {
         null
     }
 
-    private fun newWriter(): ExecutorService = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "usb-helper-write").apply { isDaemon = true }
-    }
-
+    /** Daemon thread; anything it throws ends the helper through [fail], so cleanup runs. */
     private fun daemon(name: String, body: () -> Unit) = Thread({
         try {
             body()
         } catch (_: InterruptedException) {
+        } catch (t: Throwable) {
+            log("$name: $t")
+            fail(UsbError.SETUP_FAILED)
         }
     }, name).apply { isDaemon = true; start() }
+
+    private inline fun bestEffort(step: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            log("$step: $t")
+        }
+    }
 
     private fun log(msg: String) = System.err.println("$TAG: $msg")
 }
