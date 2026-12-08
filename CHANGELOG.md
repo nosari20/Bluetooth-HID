@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 - USB mode for rooted phones: type, move the pointer and present over a USB cable (computers and OTG phones). Hidden when no root is detected; needs a kernel with USB HID gadget support.
-- Release workflow: pushing a `v*` tag builds the signed release APK and attaches it to a GitHub release.
+- Release workflow: pushing a `v*` tag builds the release APK and attaches it to a GitHub release. It is signed with the release key from the repository secrets, or with a debug key (`*-debug-signed.apk`) when none is set.
 
 ### Fixed
 - Report queue: a cancel or failure that arrived while a job was sending its last report stayed pending and could stop the sending thread on the next mouse report, so nothing more was sent until the app restarted, or cancel the next text sent (Bluetooth too). Such stale requests are now dropped once no job is queued.

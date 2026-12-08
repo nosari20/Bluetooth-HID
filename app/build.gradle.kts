@@ -21,7 +21,8 @@ android {
 
     // Release signing comes from the environment (CI secrets or a local shell):
     // RELEASE_KEYSTORE_FILE, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD.
-    // Without them the release APK is built unsigned.
+    // Without them the release APK is signed with the debug key: installable, but
+    // not for Play, and it can't update an install signed with the real key.
     val releaseKeystore = System.getenv("RELEASE_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
     signingConfigs {
         if (releaseKeystore != null) {
@@ -36,9 +37,7 @@ android {
 
     buildTypes {
         release {
-            if (releaseKeystore != null) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
             optimization {
                 enable = false
             }
