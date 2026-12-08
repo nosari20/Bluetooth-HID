@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 - USB mode for rooted phones: type, move the pointer and present over a USB cable (computers and OTG phones). Hidden when no root is detected; needs a kernel with USB HID gadget support.
 
+### Fixed
+- Report queue: a cancel or failure that arrived while a job was sending its last report stayed pending and could stop the sending thread on the next mouse report, so nothing more was sent until the app restarted, or cancel the next text sent (Bluetooth too). Such stale requests are now dropped once no job is queued.
+
 ## [1.0.1] - 2026-10-10
 
 ### Changed
