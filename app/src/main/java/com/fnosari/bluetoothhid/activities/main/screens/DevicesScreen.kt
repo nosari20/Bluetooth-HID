@@ -1,6 +1,5 @@
 package com.fnosari.bluetoothhid.activities.main.screens
 
-import androidx.core.content.ContextCompat
 import androidx.compose.runtime.DisposableEffect
 import android.content.IntentFilter
 import android.content.Context
@@ -82,9 +81,9 @@ fun DevicesScreen(navController: NavController) {
                 hosts = service?.bondedHosts() ?: emptyList()
             }
         }
-        ContextCompat.registerReceiver(
-            context, receiver, IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED
-        )
+        // No NOT_EXPORTED flag: the Bluetooth app (not the system uid) sends this protected
+        // broadcast, and a not-exported receiver would drop it. Same as HIDService's receiver.
+        context.registerReceiver(receiver, IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED))
         onDispose { context.unregisterReceiver(receiver) }
     }
 

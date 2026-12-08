@@ -110,7 +110,7 @@ object UsbGadgetScript {
         .plus(listOf(
             "if [ -n \"\$(cat \"\$G/UDC\" 2>/dev/null)\" ]; then echo \"\" > \"\$G/UDC\"; fi",
             "v=\$(cat \"\$G/idVendor\" 2>/dev/null); p=\$(cat \"\$G/idProduct\" 2>/dev/null)",
-            "if [ -n \"\$v\" ] && [ \"\$v \$p\" != \"$HID_VENDOR_ID $HID_PRODUCT_ID\" ]; then",
+            "if [ -n \"\$v\" ] && [ \"\$v\" != \"$HID_VENDOR_ID\" ] && [ \"\$p\" != \"$HID_PRODUCT_ID\" ]; then",
             "  echo \"\$v \$p\" > \"$IDS_FILE\" || { bthid_rollback; exit 1; }",
             "fi",
             "echo $HID_VENDOR_ID > \"\$G/idVendor\" || { bthid_rollback; exit 1; }",
@@ -144,6 +144,8 @@ object UsbGadgetScript {
         "L=",
         "[ -L $KBD_LINK ] && L=1",
         "[ -L $PTR_LINK ] && L=1",
+        // our IDs without our links (the HAL dropped our functions): still unbind to put them back
+        "[ -f \"$IDS_FILE\" ] && { [ \"\$(cat \"\$G/idVendor\" 2>/dev/null)\" = \"$HID_VENDOR_ID\" ] || [ \"\$(cat \"\$G/idProduct\" 2>/dev/null)\" = \"$HID_PRODUCT_ID\" ]; } && L=1",
         "if [ -n \"\$L\" ] && [ -n \"\$B\" ]; then echo \"\" > \"\$G/UDC\"; fi",
         "[ -L $KBD_LINK ] && rm $KBD_LINK",
         "[ -L $PTR_LINK ] && rm $PTR_LINK",
@@ -155,16 +157,15 @@ object UsbGadgetScript {
 
     /**
      * Puts the phone's own USB IDs back from [IDS_FILE], only while the gadget is
-     * unbound and only if it still carries ours (Android's USB HAL may have set new
-     * IDs since: those stay). The file is removed either way.
+     * unbound, field by field: each only if it still carries ours (Android's USB HAL may
+     * have rewritten one of them since, e.g. idProduct on a mode change: that value stays).
+     * The file is removed either way.
      */
     private fun restoreIds(indent: String) = listOf(
         "if [ -f \"$IDS_FILE\" ] && [ -z \"\$(cat \"\$G/UDC\" 2>/dev/null)\" ]; then",
-        "  if [ \"\$(cat \"\$G/idVendor\" 2>/dev/null) \$(cat \"\$G/idProduct\" 2>/dev/null)\" = \"$HID_VENDOR_ID $HID_PRODUCT_ID\" ]; then",
-        "    read V P < \"$IDS_FILE\"",
-        "    echo \"\$V\" > \"\$G/idVendor\"",
-        "    echo \"\$P\" > \"\$G/idProduct\"",
-        "  fi",
+        "  read V P < \"$IDS_FILE\"",
+        "  if [ -n \"\$V\" ] && [ \"\$(cat \"\$G/idVendor\" 2>/dev/null)\" = \"$HID_VENDOR_ID\" ]; then echo \"\$V\" > \"\$G/idVendor\"; fi",
+        "  if [ -n \"\$P\" ] && [ \"\$(cat \"\$G/idProduct\" 2>/dev/null)\" = \"$HID_PRODUCT_ID\" ]; then echo \"\$P\" > \"\$G/idProduct\"; fi",
         "  rm -f \"$IDS_FILE\" 2>/dev/null",
         "fi",
     ).map { indent + it }

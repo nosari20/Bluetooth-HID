@@ -198,10 +198,21 @@ class UsbGadgetScriptTest {
         val pid = lines.indexOfFirst { it.contains("echo \"\$P\" > \"\$G/idProduct\"") }
         val bind = lines.indexOfFirst { it.contains("echo \"\$U\" > \"\$G/UDC\"") }
         assertTrue("$read $vid $pid $bind", read >= 0 && read < vid && vid < pid && pid < bind)
-        val guard = lines.first { it.contains("[ -f \"${UsbGadgetScript.IDS_FILE}\" ]") }
+        val guard = lines[read - 1]
+        assertTrue(guard, guard.contains("[ -f \"${UsbGadgetScript.IDS_FILE}\" ]"))
         assertTrue(guard, guard.contains("UDC")) // only while unbound
-        // only while the gadget still carries our IDs
-        assertTrue(lines.any { it.contains("= \"${UsbGadgetScript.HID_VENDOR_ID} ${UsbGadgetScript.HID_PRODUCT_ID}\"") })
+        // each field only if it still carries ours: a HAL that rewrote idProduct alone keeps its value
+        assertTrue(lines[vid], lines[vid].contains("\$G/idVendor\" 2>/dev/null)\" = \"${UsbGadgetScript.HID_VENDOR_ID}\""))
+        assertTrue(lines[pid], lines[pid].contains("\$G/idProduct\" 2>/dev/null)\" = \"${UsbGadgetScript.HID_PRODUCT_ID}\""))
+    }
+
+    @Test fun teardown_unbindsToRestoreIdsEvenWithoutOurLinks() {
+        // Android's USB HAL dropped our functions but left our IDs: still unbind, restore, rebind
+        val lines = UsbGadgetScript.teardown("/g", "/g/c", "u").lines()
+        val mark = lines.indexOfFirst { it.contains("[ -f \"${UsbGadgetScript.IDS_FILE}\" ]") && it.contains("L=1") }
+        val unbind = lines.indexOfFirst { it.contains("echo \"\" > \"\$G/UDC\"") }
+        assertTrue("$mark $unbind", mark >= 0 && mark < unbind)
+        assertTrue(lines[mark], lines[mark].contains(UsbGadgetScript.HID_VENDOR_ID) && lines[mark].contains(UsbGadgetScript.HID_PRODUCT_ID))
     }
 
     @Test fun setup_rollbackRestoresIds() {
