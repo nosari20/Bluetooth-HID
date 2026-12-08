@@ -207,4 +207,52 @@ class HIDReportQueueTest {
         assertTrue(q.awaitIdle(2000))
         assertTrue(sent.contains(mouse))
     }
+
+    private val lastKey = HIDReport.Keyboard(0, listOf(HIDKeys.ENTER))
+
+    /** Queue whose sender calls [action] while the job's last report is being sent. */
+    private fun queueActingOnLastReport(action: (HIDReportQueue) -> Unit): HIDReportQueue {
+        lateinit var q: HIDReportQueue
+        q = HIDReportQueue({
+            if (it == lastKey) action(q)
+            sent += it
+            true
+        }, delayMs = 0).also { queue = it }
+        q.start()
+        return q
+    }
+
+    @Test
+    fun cancelDuringLastReportDoesNotKillWorker() {
+        val q = queueActingOnLastReport { it.cancelJobs() }
+        val rec = Recorder()
+        q.submitJob(keys(2) + lastKey, rec)
+        assertEquals(JobResult.Completed, rec.await())
+        val mouse = HIDReport.Mouse(0, 3, 3)
+        q.submit(mouse)
+        assertTrue(q.awaitIdle(2000))
+        assertTrue(sent.contains(mouse))
+    }
+
+    @Test
+    fun failDuringLastReportDoesNotCancelNextJob() {
+        val q = queueActingOnLastReport { it.failJobs() }
+        val first = Recorder()
+        q.submitJob(keys(2) + lastKey, first)
+        assertEquals(JobResult.Completed, first.await())
+        val second = Recorder()
+        q.submitJob(keys(3), second)
+        assertEquals(JobResult.Completed, second.await())
+    }
+
+    @Test
+    fun cancelDuringLastReportDoesNotCancelNextJob() {
+        val q = queueActingOnLastReport { it.cancelJobs() }
+        val first = Recorder()
+        q.submitJob(keys(2) + lastKey, first)
+        assertEquals(JobResult.Completed, first.await())
+        val second = Recorder()
+        q.submitJob(keys(3), second)
+        assertEquals(JobResult.Completed, second.await())
+    }
 }

@@ -153,7 +153,7 @@ class HIDReportQueue(private val sender: ReportSender, @Volatile var delayMs: Lo
                 while (running && pointer.isEmpty() && jobs.isEmpty()) lock.wait()
                 idle = false
                 if (!running) return
-                if (cancelRequested || failRequested) {
+                if (jobs.isNotEmpty() && (cancelRequested || failRequested)) {
                     failed = failRequested
                     cancelled = jobs.toList()
                     jobs.clear()
@@ -187,7 +187,7 @@ class HIDReportQueue(private val sender: ReportSender, @Volatile var delayMs: Lo
                     val all = jobs.toList()
                     jobs.clear()
                     cancelRequested = false
-                    failRequested = false   // a stale flag would end the loop on a null report
+                    failRequested = false
                     all.filter { it !== current }
                 }
                 current.listener?.onFinished(JobResult.Failed(current.index))
@@ -199,7 +199,14 @@ class HIDReportQueue(private val sender: ReportSender, @Volatile var delayMs: Lo
             current.index++
             current.listener?.onProgress(current.index, current.reports.size)
             if (current.index == current.reports.size) {
-                synchronized(lock) { jobs.removeFirst() }
+                synchronized(lock) {
+                    jobs.removeFirst()
+                    // A cancel/fail aimed at the job that just completed must not hit the next one.
+                    if (jobs.isEmpty()) {
+                        cancelRequested = false
+                        failRequested = false
+                    }
+                }
                 current.listener?.onFinished(JobResult.Completed)
             }
             pause()
