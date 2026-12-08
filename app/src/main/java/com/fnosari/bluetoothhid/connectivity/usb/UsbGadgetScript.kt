@@ -29,6 +29,23 @@ object UsbGadgetScript {
      */
     const val DESC_TMP = "/data/local/tmp/bthid_desc.\$\$"
 
+    /**
+     * USB IDs used while our functions are in the gadget: Linux Foundation
+     * "Multifunction Composite Gadget". An OEM ADB driver on a Windows PC matches the
+     * phone's own VID/PID (adb-only entry) and claims the whole device, so Windows
+     * never splits the composite and never sees our keyboard. adb keeps working under
+     * these IDs through the gadget's Microsoft OS descriptors (WinUSB).
+     */
+    const val HID_VENDOR_ID = "0x1d6b"
+    const val HID_PRODUCT_ID = "0x0104"
+
+    /**
+     * The phone's own `idVendor idProduct`, saved by [setup] and put back by teardown.
+     * In /dev: root-only tmpfs (the shell user can't plant a symlink there, unlike
+     * /data/local/tmp) and cleared on reboot, like the gadget's IDs themselves.
+     */
+    const val IDS_FILE = "/dev/bthid_usb_ids"
+
     private const val KBD ="\"\$G/functions/$FUNC_KBD\""
     private const val PTR = "\"\$G/functions/$FUNC_PTR\""
     private const val KBD_LINK = "\"\$C/$FUNC_KBD\""
@@ -81,9 +98,10 @@ object UsbGadgetScript {
         "  [ -L $PTR_LINK ] && rm $PTR_LINK",
         "  [ -d $KBD ] && rmdir $KBD 2>/dev/null",
         "  [ -d $PTR ] && rmdir $PTR 2>/dev/null",
+    ).plus(restoreIds("  ")).plus(listOf(
         "  if [ -n \"\$WAS\" ] && [ -z \"\$(cat \"\$G/UDC\" 2>/dev/null)\" ]; then echo \"\$WAS\" > \"\$G/UDC\" 2>/dev/null; fi",
         "}",
-    ).plus(teardownBody()).plus(listOf(
+    )).plus(teardownBody()).plus(listOf(
         "if [ -d $KBD ] || [ -d $PTR ]; then exit 1; fi",
         "mkdir $KBD || exit $EXIT_NO_HID_FUNCTION",
         "mkdir $PTR || { bthid_rollback; exit $EXIT_NO_HID_FUNCTION; }",
@@ -91,6 +109,12 @@ object UsbGadgetScript {
         .plus(writeFunction(FUNC_PTR, 0, 0, UsbDescriptors.POINTER_REPORT_LENGTH, UsbDescriptors.POINTER))
         .plus(listOf(
             "if [ -n \"\$(cat \"\$G/UDC\" 2>/dev/null)\" ]; then echo \"\" > \"\$G/UDC\"; fi",
+            "v=\$(cat \"\$G/idVendor\" 2>/dev/null); p=\$(cat \"\$G/idProduct\" 2>/dev/null)",
+            "if [ -n \"\$v\" ] && [ \"\$v\" != \"$HID_VENDOR_ID\" ] && [ \"\$p\" != \"$HID_PRODUCT_ID\" ]; then",
+            "  echo \"\$v \$p\" > \"$IDS_FILE\" || { bthid_rollback; exit 1; }",
+            "fi",
+            "echo $HID_VENDOR_ID > \"\$G/idVendor\" || { bthid_rollback; exit 1; }",
+            "echo $HID_PRODUCT_ID > \"\$G/idProduct\" || { bthid_rollback; exit 1; }",
             "ln -s $KBD $KBD_LINK || { bthid_rollback; exit 1; }",
             "ln -s $PTR $PTR_LINK || { bthid_rollback; exit 1; }",
             "echo \"\$U\" > \"\$G/UDC\" || { bthid_rollback; exit $EXIT_BIND_FAILED; }",
@@ -120,13 +144,31 @@ object UsbGadgetScript {
         "L=",
         "[ -L $KBD_LINK ] && L=1",
         "[ -L $PTR_LINK ] && L=1",
+        // our IDs without our links (the HAL dropped our functions): still unbind to put them back
+        "[ -f \"$IDS_FILE\" ] && { [ \"\$(cat \"\$G/idVendor\" 2>/dev/null)\" = \"$HID_VENDOR_ID\" ] || [ \"\$(cat \"\$G/idProduct\" 2>/dev/null)\" = \"$HID_PRODUCT_ID\" ]; } && L=1",
         "if [ -n \"\$L\" ] && [ -n \"\$B\" ]; then echo \"\" > \"\$G/UDC\"; fi",
         "[ -L $KBD_LINK ] && rm $KBD_LINK",
         "[ -L $PTR_LINK ] && rm $PTR_LINK",
         "[ -d $KBD ] && rmdir $KBD 2>/dev/null",
         "[ -d $PTR ] && rmdir $PTR 2>/dev/null",
+    ).plus(restoreIds("")).plus(
         "if [ -n \"\$L\" ] && [ -n \"\$B\" ]; then echo \"\$U\" > \"\$G/UDC\"; fi",
     )
+
+    /**
+     * Puts the phone's own USB IDs back from [IDS_FILE], only while the gadget is
+     * unbound, field by field: each only if it still carries ours (Android's USB HAL may
+     * have rewritten one of them since, e.g. idProduct on a mode change: that value stays).
+     * The file is removed either way.
+     */
+    private fun restoreIds(indent: String) = listOf(
+        "if [ -f \"$IDS_FILE\" ] && [ -z \"\$(cat \"\$G/UDC\" 2>/dev/null)\" ]; then",
+        "  read V P < \"$IDS_FILE\"",
+        "  if [ -n \"\$V\" ] && [ \"\$(cat \"\$G/idVendor\" 2>/dev/null)\" = \"$HID_VENDOR_ID\" ]; then echo \"\$V\" > \"\$G/idVendor\"; fi",
+        "  if [ -n \"\$P\" ] && [ \"\$(cat \"\$G/idProduct\" 2>/dev/null)\" = \"$HID_PRODUCT_ID\" ]; then echo \"\$P\" > \"\$G/idProduct\"; fi",
+        "  rm -f \"$IDS_FILE\" 2>/dev/null",
+        "fi",
+    ).map { indent + it }
 
     /**
      * Removes our symlinks from [configDir] and our function dirs from [gadgetDir];

@@ -22,7 +22,7 @@ Built because existing "scan a QR code and type it" apps were slow and sometimes
 
 ## Requirements
 
-- Android 16 (API 36) or newer, with Bluetooth HID device profile support (Pixel phones and most recent devices).
+- Android 13 (API 33) or newer, with Bluetooth HID device profile support (Pixel phones and most recent devices).
 - A computer with Bluetooth: Windows, macOS or Linux.
 
 ## Getting started

@@ -10,6 +10,8 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 
 /**
@@ -63,9 +65,16 @@ class HIDDevice(private val context: Context, private val callBack: HIDDeviceCal
     var connectedDevice: BluetoothDevice? = null
         private set
 
+    // registerApp() may return false although the app registers (Android 13): see RegisterCheck.
+    // Main thread only (onServiceConnected, callbacks on mainExecutor, the delayed check).
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var registerAttempt = 0
+    private var registeredSinceAttempt = false
+
     private val hidCallback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             Log.d(LOG_TAG, "onAppStatusChanged registered=$registered plugged=$pluggedDevice")
+            if (registered) registeredSinceAttempt = true
             callBack.onAppRegistered(registered, pluggedDevice)
         }
 
@@ -116,9 +125,16 @@ class HIDDevice(private val context: Context, private val callBack: HIDDeviceCal
                 BluetoothHidDevice.SUBCLASS1_COMBO,
                 HIDDescriptor.BYTES
             )
+            val attempt = ++registerAttempt
+            registeredSinceAttempt = false
             if (!device.registerApp(sdp, null, null, context.mainExecutor, hidCallback)) {
-                Log.d(LOG_TAG, "registerApp failed")
-                callBack.onError(HIDDeviceExitCode.ERROR_HID_REGISTER_FAILED)
+                Log.d(LOG_TAG, "registerApp returned false, waiting for onAppStatusChanged")
+                mainHandler.postDelayed({
+                    if (RegisterCheck.failedAfterWait(false, registeredSinceAttempt, closed, attempt == registerAttempt)) {
+                        Log.d(LOG_TAG, "registerApp failed")
+                        callBack.onError(HIDDeviceExitCode.ERROR_HID_REGISTER_FAILED)
+                    }
+                }, RegisterCheck.WAIT_MS)
             }
         }
 
@@ -147,6 +163,7 @@ class HIDDevice(private val context: Context, private val callBack: HIDDeviceCal
     /** Unregisters the HID app and releases the profile proxy. */
     fun close() {
         closed = true
+        registerAttempt++   // a pending registration check belongs to the closed instance
         val h = hid ?: return
         try {
             h.unregisterApp()

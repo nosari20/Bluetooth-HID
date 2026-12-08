@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fnosari.bluetoothhid.R
 import com.fnosari.bluetoothhid.connectivity.hid.layouts.KeyboardLayout
@@ -28,11 +29,12 @@ import com.fnosari.bluetoothhid.connectivity.hid.layouts.Layouts
 
 /** Chip showing the host layout; tap opens a picker. */
 @Composable
-fun LayoutChip(layout: KeyboardLayout, onPick: (String) -> Unit) {
+fun LayoutChip(layout: KeyboardLayout, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     AssistChip(
         onClick = { open = true },
-        label = { Text(stringResource(layoutLabel(layout.id))) },
+        label = { Text(stringResource(layoutLabel(layout.id)), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        modifier = modifier,
         leadingIcon = { Icon(Icons.Rounded.Keyboard, contentDescription = null) }
     )
     if (open) {

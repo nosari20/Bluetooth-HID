@@ -77,6 +77,11 @@
     <string name="keyboard_hint_block">Write text, then press Send</string>
     <string name="keyboard_send">Send</string>
     <string name="keyboard_clear">Clear</string>
+    <string name="keyboard_keys_nav">Keys</string>
+    <string name="keyboard_keys_function">F1–F12</string>
+    <string name="keyboard_keys_shortcuts">Shortcuts</string>
+    <string name="keyboard_keys_media">Media</string>
+    <string name="keyboard_keys_choose">Key group</string>
 
     <!-- Mouse -->
     <string name="mouse_left">Left</string>
