@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- Runs on Android 13 (API 33) and newer instead of Android 16 only.
+
+### Fixed
+- USB mode on Windows PCs with an ADB driver installed for the phone: the driver took over the whole phone, so the keyboard never appeared. While USB mode is active the phone now uses the generic composite-gadget USB ID (1d6b:0104), and its own ID comes back when USB mode stops. adb keeps working.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

@@ -4,7 +4,7 @@ Guidance for Claude Code (and humans) working in this repository.
 
 ## What this is
 
-Android app (`com.fnosari.bluetoothhid`, Kotlin + Jetpack Compose, minSdk 36) that makes the phone a Bluetooth HID keyboard, mouse and presentation remote via `BluetoothHidDevice`. Single `:app` module. Apache-2.0.
+Android app (`com.fnosari.bluetoothhid`, Kotlin + Jetpack Compose, minSdk 33) that makes the phone a Bluetooth HID keyboard, mouse and presentation remote via `BluetoothHidDevice`. Single `:app` module. Apache-2.0.
 
 ## Commands
 

@@ -59,7 +59,7 @@ No restricted permissions (SMS, call log, location, accessibility, all-files) ar
 2. Build: `./gradlew :app:bundleRelease` → `app/build/outputs/bundle/release/app-release.aab`.
 3. Bump `versionCode`/`versionName` in `app/build.gradle.kts` for every upload, and add `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`.
 4. Start with **Internal testing**. New personal developer accounts must run a **closed test with at least 12 testers for 14 days** before production access.
-5. Device catalog: the app requires Android 16 (API 36) and Bluetooth, so older phones won't see it on the store.
+5. Device catalog: the app requires Android 13 (API 33) and Bluetooth, so older phones won't see it on the store.
 
 The application ID `com.fnosari.bluetoothhid` cannot change after the first upload.
 

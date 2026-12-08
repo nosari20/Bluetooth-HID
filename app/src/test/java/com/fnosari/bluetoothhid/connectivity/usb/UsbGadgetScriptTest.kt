@@ -167,6 +167,49 @@ class UsbGadgetScriptTest {
         assertTrue(s.contains("echo \"\$R\" > \"\$P/data_role\""))
     }
 
+    @Test fun usbIds_linuxFoundationCompositeGadget() {
+        assertEquals("0x1d6b", UsbGadgetScript.HID_VENDOR_ID)
+        assertEquals("0x0104", UsbGadgetScript.HID_PRODUCT_ID)
+        assertEquals("/dev/bthid_usb_ids", UsbGadgetScript.IDS_FILE)
+    }
+
+    @Test fun setup_switchesUsbIdsWhileUnboundAndBeforeBind() {
+        // an OEM ADB driver matching the phone's own VID/PID claims the whole device on Windows
+        val lines = UsbGadgetScript.setup().lines()
+        val unbind = lines.indexOfLast { it.contains("echo \"\" > \"\$G/UDC\"") }
+        val save = lines.indexOfFirst { it.contains("> \"${UsbGadgetScript.IDS_FILE}\"") }
+        val vid = lines.indexOfFirst { it.contains("echo ${UsbGadgetScript.HID_VENDOR_ID} > \"\$G/idVendor\"") }
+        val pid = lines.indexOfFirst { it.contains("echo ${UsbGadgetScript.HID_PRODUCT_ID} > \"\$G/idProduct\"") }
+        val bind = lines.indexOfLast { it.contains("echo \"\$U\" > \"\$G/UDC\"") }
+        assertTrue("$unbind $save $vid $pid $bind", unbind in 0 until save && save < vid && vid < bind && pid in (vid + 1) until bind)
+    }
+
+    @Test fun setup_savesOriginalIdsOnlyWhenNotOurs() {
+        // a leftover run must not record our own IDs as the phone's
+        val saveLine = UsbGadgetScript.setup().lines().first { it.contains("> \"${UsbGadgetScript.IDS_FILE}\"") }
+        val guard = UsbGadgetScript.setup().lines().let { l -> l[l.indexOf(saveLine) - 1] }
+        assertTrue(guard, guard.contains(UsbGadgetScript.HID_VENDOR_ID) && guard.contains(UsbGadgetScript.HID_PRODUCT_ID))
+    }
+
+    @Test fun teardown_restoresIdsWhenStillOursThenBinds() {
+        val lines = UsbGadgetScript.teardown("/g", "/g/c", "u").lines()
+        val read = lines.indexOfFirst { it.contains("read V P < \"${UsbGadgetScript.IDS_FILE}\"") }
+        val vid = lines.indexOfFirst { it.contains("echo \"\$V\" > \"\$G/idVendor\"") }
+        val pid = lines.indexOfFirst { it.contains("echo \"\$P\" > \"\$G/idProduct\"") }
+        val bind = lines.indexOfFirst { it.contains("echo \"\$U\" > \"\$G/UDC\"") }
+        assertTrue("$read $vid $pid $bind", read >= 0 && read < vid && vid < pid && pid < bind)
+        val guard = lines.first { it.contains("[ -f \"${UsbGadgetScript.IDS_FILE}\" ]") }
+        assertTrue(guard, guard.contains("UDC")) // only while unbound
+        // only while the gadget still carries our IDs
+        assertTrue(lines.any { it.contains("= \"${UsbGadgetScript.HID_VENDOR_ID} ${UsbGadgetScript.HID_PRODUCT_ID}\"") })
+    }
+
+    @Test fun setup_rollbackRestoresIds() {
+        val s = UsbGadgetScript.setup()
+        val rollback = s.substring(s.indexOf("bthid_rollback() {"), s.indexOf("\n}\n", s.indexOf("bthid_rollback() {")))
+        assertTrue(rollback, rollback.contains("echo \"\$V\" > \"\$G/idVendor\""))
+    }
+
     @Test fun scripts_haveNoBashisms() {
         listOf(UsbGadgetScript.setup(), UsbGadgetScript.teardown("/g", "/g/c", "u"),
             UsbGadgetScript.forceDeviceRole(), UsbGadgetScript.restoreRole("/p", "host"))
