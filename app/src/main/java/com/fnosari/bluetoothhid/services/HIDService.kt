@@ -101,8 +101,9 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
     private val _events = MutableSharedFlow<TypingEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<TypingEvent> = _events.asSharedFlow()
 
-    private val _usbErrors = MutableSharedFlow<UsbError>(extraBufferCapacity = 4)
-    val usbErrors: SharedFlow<UsbError> = _usbErrors.asSharedFlow()
+    /** Last USB failure, kept until the next USB attempt or a successful connection (any transport). */
+    private val _usbError = MutableStateFlow<UsbError?>(null)
+    val usbError: StateFlow<UsbError?> = _usbError.asStateFlow()
 
     private val _usbRoleHint = MutableStateFlow(false)
     val usbRoleHint: StateFlow<Boolean> = _usbRoleHint.asStateFlow()
@@ -235,6 +236,7 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
             BluetoothProfile.STATE_CONNECTING -> _state.value = HIDState.Connecting(host)
             BluetoothProfile.STATE_CONNECTED -> {
                 activeTransport = Transport.BLUETOOTH
+                _usbError.value = null
                 _state.value = HIDState.Connected(host)
                 preferences.write(Preferences.LAST_HOST, host.address)
                 _layout.value = layoutFor(host.address)
@@ -302,12 +304,14 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
         }
         activeTransport = Transport.USB
         _usbRoleHint.value = false
+        _usbError.value = null
         _state.value = HIDState.Connecting(usbHost())
         lateinit var transport: UsbHidTransport
         transport = UsbHidTransport(
             UsbHidTransport.suCommand(applicationInfo.sourceDir),
             mainExecutor,
-            usbListener { transport }
+            usbListener { transport },
+            log = { Log.i(LOG_TAG, "usb helper: $it") }
         )
         usb = transport
         usbExecutor.execute {
@@ -328,6 +332,10 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
         override fun onConfigured(configured: Boolean) {
             if (!current()) return
             if (configured) {
+                // A report blocked while the host slept is delivered now: release everything.
+                TransportPolicy.releasesOnUsbConfigured.forEach(queue::submit)
+                _usbRoleHint.value = false
+                _usbError.value = null
                 _state.value = HIDState.Connected(usbHost())
                 _layout.value = layoutFor(USB_ADDRESS)
             } else {
@@ -345,7 +353,7 @@ class HIDService : Service(), HIDDevice.HIDDeviceCallBack {
             Log.d(LOG_TAG, "USB fatal $error")
             queue.failJobs()
             stopUsb()
-            _usbErrors.tryEmit(error)
+            _usbError.value = error
         }
     }
 

@@ -28,9 +28,12 @@ import kotlin.system.exitProcess
  * writes to the real stdout.
  *
  * Threads (all but main are daemons): main reads stdin; a watcher polls the UDC
- * state and our config links; a reader discards keyboard LED reports; a writer
- * thread does each `write()` with a 1 s timeout; while a timed-out write is still
- * blocked (host not reading) later frames get `ERR write timeout` at once.
+ * state, the Type-C data role and our config links; a reader discards keyboard LED
+ * reports; a writer thread does each `write()` with a 1 s timeout; while a timed-out
+ * write is still blocked (host not reading, e.g. asleep) later frames get
+ * `ERR write timeout` at once, and when it finally completes an all-up report for the
+ * same node follows it (the app's own release already failed, so a key-down delivered
+ * on resume would otherwise stay pressed).
  * Any throwable on any thread ends the helper through [fail], never past cleanup.
  *
  * Exit: stdin EOF, a bad frame, a stdout write failure (app gone) or a fatal error
@@ -58,6 +61,7 @@ object UsbRootHelper {
 
     @Volatile private var gadget: Gadget? = null
     @Volatile private var nodes: Nodes? = null
+    /** What to restore at cleanup: the first switch we made (see [UsbGadgetScript.mergeRole]). */
     @Volatile private var role: RoleResult = RoleResult.Unavailable
     @Volatile private var stopping = false
     /** A re-setup is removing and recreating our functions: the nodes are going away. */
@@ -69,6 +73,10 @@ object UsbRootHelper {
     /** A write that timed out and is still blocked in the kernel; no new write until it ends. */
     private var stuck: Future<*>? = null          // writeLock
     private val budget = RetryBudget(clock = System::currentTimeMillis)
+    /** Guards [ledStream] so a close can't race the LED reader opening a node. */
+    private val ledLock = Any()
+    /** The keyboard node the LED reader has open; closed on cleanup and re-setup. */
+    private var ledStream: FileInputStream? = null   // ledLock
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -110,7 +118,7 @@ object UsbRootHelper {
             val routed = UsbReportRouter.route(frame)
             val current = nodes ?: finish(1)
             val path = if (routed.node == UsbNode.KEYBOARD) current.keyboard else current.pointer
-            val error = write(path, routed.bytes)
+            val error = write(path, routed.bytes, UsbReportRouter.release(routed).bytes)
             emit(if (error == null) HelperMessage.Ok else HelperMessage.Err(error))
         }
     }
@@ -152,6 +160,7 @@ object UsbRootHelper {
             stopping = true
             // Skipped (immediate timeout) if a write is stuck; teardown then releases the keys.
             bestEffort("keys up") { nodes?.let { write(it.keyboard, ByteArray(UsbDescriptors.KEYBOARD_REPORT_LENGTH)) } }
+            bestEffort("led reader") { closeLedReader() }
             bestEffort("restore role") {
                 (role as? RoleResult.Switched)?.let { runScript(UsbGadgetScript.restoreRole(it.portDir, it.previousRole)) }
             }
@@ -161,20 +170,27 @@ object UsbRootHelper {
 
     /**
      * One `write()` of [bytes] to [path], done on the writer thread; null on success, else the ERR reason.
-     * Opened without CREATE: a missing node must fail, never become a regular file in /dev.
+     * If it times out, [release] (the all-up report for that node) is queued behind it on the
+     * writer thread, and the pair counts as the one outstanding write.
      */
-    private fun write(path: String, bytes: ByteArray): String? = synchronized(writeLock) {
+    private fun write(path: String, bytes: ByteArray, release: ByteArray? = null): String? = synchronized(writeLock) {
         if (stuck?.isDone == false) return@synchronized "write timeout"
         stuck = null
-        val future = writer.submit {
-            Files.newOutputStream(Paths.get(path), StandardOpenOption.WRITE).use { it.write(bytes) }
-        }
+        val future = writer.submit { writeNode(path, bytes) }
         try {
             future.get(WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             null
         } catch (e: TimeoutException) {
             // cancel() can't unblock a native write; keep it as the one outstanding write.
-            stuck = future
+            // The writer is single-threaded: the release runs once the blocked write returns.
+            stuck = if (release == null) future else writer.submit {
+                log("blocked write to $path ended, sending all-up")
+                try {
+                    writeNode(path, release)
+                } catch (t: IOException) {
+                    log("all-up $path: $t")
+                }
+            }
             "write timeout"
         } catch (e: ExecutionException) {
             log("write $path: ${e.cause}")
@@ -184,11 +200,17 @@ object UsbRootHelper {
         }
     }
 
-    /** Polls the UDC state and our links; re-runs setup if the HAL removed them. */
+    /** Opened without CREATE: a missing node must fail, never become a regular file in /dev. */
+    private fun writeNode(path: String, bytes: ByteArray) =
+        Files.newOutputStream(Paths.get(path), StandardOpenOption.WRITE).use { it.write(bytes) }
+
+    /**
+     * Polls the UDC state, the data role and our links: hints / forces the device role
+     * while not configured ([RoleWatch]); re-runs setup if the HAL removed our links.
+     */
     private fun watch(readyAt: Long) {
         var lastState: String? = null
-        var everConfigured = false
-        var hinted = false
+        val roles = RoleWatch(readyAt, hintAfterMs = ROLE_HINT_AFTER_MS)
         val pacer = ReSetupPacer()
         while (!stopping) {
             Thread.sleep(POLL_MS)
@@ -198,14 +220,30 @@ object UsbRootHelper {
                 lastState = state
                 emit(HelperMessage.State(state))
             }
-            if (state == CONFIGURED) everConfigured = true
-            if (!hinted && !everConfigured && role == RoleResult.Unavailable &&
-                System.currentTimeMillis() - readyAt >= ROLE_HINT_AFTER_MS
-            ) {
-                hinted = true
-                emit(HelperMessage.RoleHint)
-            }
+            val configured = state == CONFIGURED
+            val action = roles.onPoll(System.currentTimeMillis(), configured, !configured && hostRole())
+            if (action.forceDevice) reForceDeviceRole()
+            if (action.hint) emit(HelperMessage.RoleHint)
             if (pacer.onPoll(linked(g), System.currentTimeMillis())) reSetup()
+        }
+    }
+
+    /** True if the first Type-C port with a `data_role` (the one [UsbGadgetScript.forceDeviceRole] uses) is host. */
+    private fun hostRole(): Boolean {
+        val port = File("/sys/class/typec").listFiles().orEmpty()
+            .filter { it.name.startsWith("port") }
+            .sortedBy { it.name }
+            .firstOrNull { File(it, "data_role").exists() } ?: return false
+        return UsbGadgetScript.isHostRole(readTrimmed("${port.path}/data_role") ?: "")
+    }
+
+    /** The port turned host after we started (e.g. plugged into another phone): make it device again. */
+    private fun reForceDeviceRole() {
+        synchronized(lifecycleLock) {
+            if (cleaned) return
+            val result = UsbGadgetScript.parseRole(runScript(UsbGadgetScript.forceDeviceRole()).second)
+            log("data role is host while not configured; forced device: $result")
+            role = UsbGadgetScript.mergeRole(role, result)
         }
     }
 
@@ -215,6 +253,7 @@ object UsbRootHelper {
             if (!budget.tryAcquire()) return@synchronized false
             log("links gone, setting up again")
             reconfiguring = true
+            closeLedReader()   // the LED reader reopens the new keyboard node once reconfiguring ends
             try {
                 val (code, out) = runScript(UsbGadgetScript.setup())
                 val g = if (code == 0) UsbGadgetScript.parseGadget(out) else null
@@ -250,18 +289,46 @@ object UsbRootHelper {
         return Nodes(kbd, ptr)
     }
 
-    /** Reads (and drops) LED output reports so the host never waits on the keyboard node. */
+    /**
+     * Reads (and drops) LED output reports so the host never waits on the keyboard node.
+     * The open stream is kept in [ledStream] so cleanup and re-setup can close it (which
+     * ends a blocked read); the loop then reopens the current node.
+     */
     private fun discardLedReports() {
         val buf = ByteArray(64)
         while (!stopping) {
-            val path = nodes?.keyboard
-            if (path != null) {
+            val s = synchronized(ledLock) {
+                val path = nodes?.keyboard
+                if (stopping || reconfiguring || path == null) null
+                else try {
+                    FileInputStream(path).also { ledStream = it }
+                } catch (_: IOException) {
+                    null
+                }
+            }
+            if (s != null) {
                 try {
-                    FileInputStream(path).use { s -> while (!stopping && s.read(buf) >= 0) Unit }
+                    while (!stopping && !reconfiguring && s.read(buf) >= 0) Unit
+                } catch (_: IOException) {
+                }
+                synchronized(ledLock) { if (ledStream === s) ledStream = null }
+                try {
+                    s.close()
                 } catch (_: IOException) {
                 }
             }
             Thread.sleep(POLL_MS)
+        }
+    }
+
+    private fun closeLedReader() {
+        synchronized(ledLock) {
+            val s = ledStream ?: return
+            ledStream = null
+            try {
+                s.close()
+            } catch (_: IOException) {
+            }
         }
     }
 

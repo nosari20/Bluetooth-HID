@@ -49,6 +49,8 @@ import com.fnosari.bluetoothhid.ui.components.LayoutChip
 import com.fnosari.bluetoothhid.ui.components.connectionState
 import com.fnosari.bluetoothhid.ui.components.currentLayout
 import com.fnosari.bluetoothhid.ui.components.errorLabel
+import com.fnosari.bluetoothhid.ui.components.usbError
+import com.fnosari.bluetoothhid.ui.components.usbErrorLabel
 import com.fnosari.bluetoothhid.ui.layouts.BasicLayoutWithTopBar
 import com.fnosari.bluetoothhid.utils.rememberHIDService
 
@@ -58,6 +60,7 @@ fun HomeScreen(navController: NavController) {
     val service = rememberHIDService()
     val state = service.connectionState()
     val layout = service.currentLayout()
+    val usbError = service.usbError()
     val enableBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         service?.retry()
     }
@@ -84,6 +87,9 @@ fun HomeScreen(navController: NavController) {
                         is HIDState.Unavailable -> stringResource(errorLabel(state.code))
                     }
                     Text(text, style = MaterialTheme.typography.titleMedium)
+                    usbError?.let {
+                        Text(stringResource(usbErrorLabel(it)), color = MaterialTheme.colorScheme.error)
+                    }
                     if (state is HIDState.Connected) {
                         LayoutChip(layout) { service?.setLayoutForCurrentHost(it) }
                     }

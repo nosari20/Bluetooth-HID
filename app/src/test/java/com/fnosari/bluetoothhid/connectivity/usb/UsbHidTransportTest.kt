@@ -68,7 +68,10 @@ class UsbHidTransportTest {
         }
     }
 
-    private class FakeProcess(private val exitOnStdinClose: Boolean = true) : Process() {
+    private class FakeProcess(
+        private val exitOnStdinClose: Boolean = true,
+        private val stderr: ByteArray = ByteArray(0),
+    ) : Process() {
         val stdout = Pipe()                                   // test → transport
         val stdin = Pipe { if (exitOnStdinClose) exit() }     // transport → test
         private val exited = CountDownLatch(1)
@@ -79,7 +82,7 @@ class UsbHidTransportTest {
 
         override fun getOutputStream(): OutputStream = stdin.output
         override fun getInputStream(): InputStream = stdout.input
-        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(stderr)
         override fun waitFor(): Int { exited.await(); return 0 }
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = exited.await(timeout, unit)
         override fun exitValue(): Int =
@@ -299,6 +302,25 @@ class UsbHidTransportTest {
 
     @Test
     fun suCommand_shape() = assertEquals(
-        listOf("su", "-c", "CLASSPATH=/data/app/x/base.apk app_process /system/bin com.fnosari.bluetoothhid.connectivity.usb.UsbRootHelper"),
+        listOf("su", "-c", "CLASSPATH='/data/app/x/base.apk' app_process /system/bin com.fnosari.bluetoothhid.connectivity.usb.UsbRootHelper"),
         UsbHidTransport.suCommand("/data/app/x/base.apk"))
+
+    @Test
+    fun suCommand_quotesApkPath() = assertEquals(
+        "CLASSPATH='/data/app/a b'\\''c/base.apk' app_process /system/bin ${UsbHidTransport.HELPER_CLASS}",
+        UsbHidTransport.suCommand("/data/app/a b'c/base.apk")[2])
+
+    @Test(timeout = 5000)
+    fun helperStderr_isLoggedLineByLine_andCapped() {
+        val long = "x".repeat(UsbHidTransport.MAX_LOG_LINE + 50)
+        val fake = FakeProcess(stderr = "UsbRootHelper: fatal: SETUP_FAILED\r\n\n$long\nlast".toByteArray())
+        val logged = LinkedBlockingQueue<String>()
+        val t = UsbHidTransport(listOf("su"), direct, listener, log = { logged += it }) { fake }
+            .also { transport = it }
+        t.start()
+        assertEquals("UsbRootHelper: fatal: SETUP_FAILED", logged.poll(2, TimeUnit.SECONDS))
+        assertEquals("x".repeat(UsbHidTransport.MAX_LOG_LINE), logged.poll(2, TimeUnit.SECONDS))
+        assertEquals("last", logged.poll(2, TimeUnit.SECONDS))
+        assertEquals(null, logged.poll(200, TimeUnit.MILLISECONDS))
+    }
 }

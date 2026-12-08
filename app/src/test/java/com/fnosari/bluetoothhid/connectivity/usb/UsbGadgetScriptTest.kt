@@ -123,6 +123,30 @@ class UsbGadgetScriptTest {
         assertEquals(UsbGadgetScript.RoleResult.Unavailable, UsbGadgetScript.parseRole("sh: oops\n"))
     }
 
+    @Test fun isHostRole() {
+        assertTrue(UsbGadgetScript.isHostRole("[host] device"))
+        assertTrue(UsbGadgetScript.isHostRole("host\n"))
+        assertFalse(UsbGadgetScript.isHostRole("host [device]"))
+        assertFalse(UsbGadgetScript.isHostRole("device"))
+        assertFalse(UsbGadgetScript.isHostRole(""))
+    }
+
+    @Test fun mergeRole_firstSwitchWins() {
+        val first = UsbGadgetScript.RoleResult.Switched("/sys/class/typec/port0", "host")
+        val later = UsbGadgetScript.RoleResult.Switched("/sys/class/typec/port1", "host")
+        assertEquals(first, UsbGadgetScript.mergeRole(first, later))
+        assertEquals(first, UsbGadgetScript.mergeRole(first, UsbGadgetScript.RoleResult.Unavailable))
+        assertEquals(first, UsbGadgetScript.mergeRole(first, UsbGadgetScript.RoleResult.AlreadyDevice))
+    }
+
+    @Test fun mergeRole_laterSwitchRecordedWhenNothingToRestoreYet() {
+        val later = UsbGadgetScript.RoleResult.Switched("/sys/class/typec/port0", "host")
+        assertEquals(later, UsbGadgetScript.mergeRole(UsbGadgetScript.RoleResult.AlreadyDevice, later))
+        assertEquals(later, UsbGadgetScript.mergeRole(UsbGadgetScript.RoleResult.Unavailable, later))
+        assertEquals(UsbGadgetScript.RoleResult.AlreadyDevice,
+            UsbGadgetScript.mergeRole(UsbGadgetScript.RoleResult.AlreadyDevice, UsbGadgetScript.RoleResult.Unavailable))
+    }
+
     @Test fun exitToError() {
         assertEquals(UsbError.NO_HID_GADGET, UsbGadgetScript.exitToError(10))
         assertEquals(UsbError.NO_HID_GADGET, UsbGadgetScript.exitToError(11))

@@ -1,6 +1,7 @@
 package com.fnosari.bluetoothhid.services
 
 import com.fnosari.bluetoothhid.connectivity.hid.HIDDevice.HIDDeviceExitCode
+import com.fnosari.bluetoothhid.connectivity.hid.HIDReport
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -60,4 +61,10 @@ class TransportPolicyTest {
             TransportPolicy.stateAfterUsb(HIDDeviceExitCode.ERROR_BLUETOOTH_NOT_ENABLED),
         )
     }
+
+    @Test
+    fun usbConfigured_releasesEveryReportType() = assertEquals(
+        listOf(HIDReport.Keyboard.RELEASE, HIDReport.Mouse(0), HIDReport.Consumer.RELEASE),
+        TransportPolicy.releasesOnUsbConfigured,
+    )
 }

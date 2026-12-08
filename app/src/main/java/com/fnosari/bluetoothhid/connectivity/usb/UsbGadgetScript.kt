@@ -238,6 +238,19 @@ object UsbGadgetScript {
         }
     }
 
+    /** A typec `data_role` file's content (`[host] device`, or `host` on some kernels) → the port is host now. */
+    fun isHostRole(dataRole: String): Boolean {
+        val r = dataRole.trim()
+        return r.contains("[host]") || r == "host"
+    }
+
+    /**
+     * Role to restore at teardown after a further [forceDeviceRole] run: the first
+     * [RoleResult.Switched] wins (it holds the role from before we touched the port).
+     */
+    fun mergeRole(current: RoleResult, next: RoleResult): RoleResult =
+        if (current is RoleResult.Switched || next !is RoleResult.Switched) current else next
+
     /** Single-quotes [s] for sh: `'` becomes `'\''`. */
     private fun quote(s: String) = "'" + s.replace("'", "'\\''") + "'"
 }

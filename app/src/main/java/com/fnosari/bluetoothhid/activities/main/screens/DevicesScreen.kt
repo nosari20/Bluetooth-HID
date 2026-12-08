@@ -39,10 +39,11 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavController
 import com.fnosari.bluetoothhid.R
 import com.fnosari.bluetoothhid.model.Host
-import com.fnosari.bluetoothhid.connectivity.usb.UsbError
 import com.fnosari.bluetoothhid.services.HIDService
 import com.fnosari.bluetoothhid.services.HIDState
 import com.fnosari.bluetoothhid.ui.components.connectionState
+import com.fnosari.bluetoothhid.ui.components.usbError
+import com.fnosari.bluetoothhid.ui.components.usbErrorLabel
 import com.fnosari.bluetoothhid.ui.layouts.BasicLayoutWithTopBar
 import com.fnosari.bluetoothhid.utils.isRootDetected
 import com.fnosari.bluetoothhid.utils.rememberHIDService
@@ -59,14 +60,13 @@ fun DevicesScreen(navController: NavController) {
     }
 
     var rooted by remember { mutableStateOf(false) }
-    var usbError by remember { mutableStateOf<UsbError?>(null) }
+    val usbError = service.usbError()
     val usbRoleHint by (service?.usbRoleHint?.collectAsState() ?: remember { mutableStateOf(false) })
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hosts = service?.bondedHosts() ?: emptyList()
         rooted = isRootDetected(context)
     }
-    LaunchedEffect(service) { service?.usbErrors?.collect { usbError = it } }
     LaunchedEffect(service) { hosts = service?.bondedHosts() ?: emptyList() }
 
     val connectedAddress = (state as? HIDState.Connected)?.host?.address
@@ -134,10 +134,9 @@ fun DevicesScreen(navController: NavController) {
                                         Text(stringResource(R.string.typing_cancel))
                                     }
                                 }
-                                else -> TextButton(onClick = {
-                                    usbError = null
-                                    service?.connect(HIDService.USB_ADDRESS)
-                                }) { Text(stringResource(R.string.devices_connect)) }
+                                else -> TextButton(onClick = { service?.connect(HIDService.USB_ADDRESS) }) {
+                                    Text(stringResource(R.string.devices_connect))
+                                }
                             }
                         }
                     )
@@ -168,11 +167,4 @@ fun DevicesScreen(navController: NavController) {
             }
         }
     }
-}
-
-private fun usbErrorLabel(error: UsbError): Int = when (error) {
-    UsbError.NO_ROOT -> R.string.error_usb_no_root
-    UsbError.NO_HID_GADGET -> R.string.error_usb_no_hid_gadget
-    UsbError.SETUP_FAILED -> R.string.error_usb_setup_failed
-    UsbError.HELPER_DIED -> R.string.error_usb_helper_died
 }

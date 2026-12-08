@@ -1,6 +1,7 @@
 package com.fnosari.bluetoothhid.services
 
 import com.fnosari.bluetoothhid.connectivity.hid.HIDDevice.HIDDeviceExitCode
+import com.fnosari.bluetoothhid.connectivity.hid.HIDReport
 
 enum class Transport { BLUETOOTH, USB }
 
@@ -24,6 +25,14 @@ object TransportPolicy {
         event is BtEvent.HostConnecting || event is BtEvent.HostConnected -> BtAction.REFUSE
         else -> BtAction.IGNORE
     }
+
+    /**
+     * Sent when the USB host (re)configures us, e.g. on resume from sleep: a key-down
+     * that was blocked in the gadget while the host slept is delivered then, after the
+     * app's own all-keys-up already failed. Releases every report type.
+     */
+    val releasesOnUsbConfigured: List<HIDReport> =
+        listOf(HIDReport.Keyboard.RELEASE, HIDReport.Mouse(0), HIDReport.Consumer.RELEASE)
 
     /** State to show once USB stops: Bluetooth's own state, not the USB one. */
     fun stateAfterUsb(bluetoothError: HIDDeviceExitCode?): HIDState =

@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Threads: [send] is called from the report queue's worker thread and blocks until
  * the helper acks (or [ackTimeoutMs]); a reader thread parses stdout; a drain thread
- * discards stderr so the helper can never block on it. Listener calls go through
+ * reads stderr (helper diagnostics) into [log] so the helper can never block on it. Listener calls go through
  * [callbackExecutor], never after [close], and [Listener.onFatal] fires at most once.
  */
 class UsbHidTransport(
@@ -23,6 +23,7 @@ class UsbHidTransport(
     private val callbackExecutor: Executor,
     private val listener: Listener,
     private val ackTimeoutMs: Long = 1500,
+    private val log: (String) -> Unit = {},
     private val processFactory: (List<String>) -> Process = { ProcessBuilder(it).start() }
 ) {
     interface Listener {
@@ -175,11 +176,23 @@ class UsbHidTransport(
         acks.offer(GONE)
     }
 
+    /** Reads the helper's stderr (its diagnostics) to the end; each non-blank line, cut to [MAX_LOG_LINE], goes to [log]. */
     private fun drain(input: InputStream) {
         try {
-            input.use { s ->
-                val buf = ByteArray(512)
-                while (s.read(buf) >= 0) Unit
+            input.bufferedReader(Charsets.UTF_8).use { r ->
+                val line = StringBuilder()
+                fun flush() {
+                    val s = line.toString().trimEnd('\r')
+                    line.setLength(0)
+                    if (s.isNotBlank()) log(s)
+                }
+                while (true) {
+                    val c = r.read()
+                    if (c < 0) break
+                    if (c == '\n'.code) flush()
+                    else if (line.length < MAX_LOG_LINE) line.append(c.toChar())
+                }
+                flush()
             }
         } catch (_: IOException) {
         }
@@ -190,8 +203,13 @@ class UsbHidTransport(
     companion object {
         const val HELPER_CLASS = "com.fnosari.bluetoothhid.connectivity.usb.UsbRootHelper"
         fun suCommand(apkPath: String): List<String> =
-            listOf("su", "-c", "CLASSPATH=$apkPath app_process /system/bin $HELPER_CLASS")
+            listOf("su", "-c", "CLASSPATH=${shQuote(apkPath)} app_process /system/bin $HELPER_CLASS")
 
+        /** Single-quotes [s] for sh: `'` becomes `'\''`. */
+        private fun shQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
+
+        /** Longer helper stderr lines are cut (the rest of the line is dropped). */
+        const val MAX_LOG_LINE = 300
         private const val ACK_CAPACITY = 16
         private const val CLOSE_WAIT_MS = 3000L
         private const val READER_JOIN_MS = 1000L
