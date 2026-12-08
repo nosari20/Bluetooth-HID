@@ -1,0 +1,5 @@
+• Now runs on Android 13 and newer
+• Keyboard screen fits smaller phones
+• Fixed: Scan & type crash on Android 17
+• Fixed: USB mode (rooted phones) on Windows PCs with an ADB driver
+• Fixed: brief "registration failed" error at start on Android 13

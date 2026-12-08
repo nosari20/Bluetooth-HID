@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
 ### Changed
 - Runs on Android 13 (API 33) and newer instead of Android 16 only.
 - Keyboard screen fits smaller phones: special keys take two rows (modifiers, then navigation / F1–F12 / shortcuts / media picked from a menu) so the text field stays usable with the phone keyboard open; Clear is an ✕ in the field; the mode buttons no longer wrap.
@@ -48,7 +50,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Foreground service keeping the connection across screens; auto-reconnect to the last host; follows Bluetooth on/off.
 - English and French UI; per-app language setting.
 
-[Unreleased]: ../../compare/v1.1.0...HEAD
+[Unreleased]: ../../compare/v1.2.0...HEAD
+[1.2.0]: ../../compare/v1.1.0...v1.2.0
 [1.1.0]: ../../compare/v1.0.1...v1.1.0
 [1.0.1]: ../../compare/v1.0.0...v1.0.1
 [1.0.0]: ../../releases/tag/v1.0.0
