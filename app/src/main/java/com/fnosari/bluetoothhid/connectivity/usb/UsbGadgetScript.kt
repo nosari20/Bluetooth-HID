@@ -207,6 +207,37 @@ object UsbGadgetScript {
         return nodes.entries.firstOrNull { it.value.trim() == dev }?.let { "/dev/${it.key}" }
     }
 
+    /** The gadget [setup] configured: arguments for [teardown]. */
+    data class Gadget(val dir: String, val configDir: String, val udc: String)
+
+    /** [setup]'s stdout → its last `GADGET <gadgetDir> <configDir> <udc>` line, or null. */
+    fun parseGadget(stdout: String): Gadget? {
+        val parts = stdout.lineSequence().map { it.trim() }.lastOrNull { it.startsWith("GADGET ") }
+            ?.split(' ')?.filter { it.isNotEmpty() } ?: return null
+        return if (parts.size == 4) Gadget(parts[1], parts[2], parts[3]) else null
+    }
+
+    /** Outcome of [forceDeviceRole]. */
+    sealed class RoleResult {
+        /** Switched to device: pass both to [restoreRole] on teardown. */
+        data class Switched(val portDir: String, val previousRole: String) : RoleResult()
+        /** Already device (`ROLE ok`): nothing to restore. */
+        data object AlreadyDevice : RoleResult()
+        /** No port (`ROLE none`), write refused (`ROLE failed`) or unreadable output: nothing to restore. */
+        data object Unavailable : RoleResult()
+    }
+
+    /** [forceDeviceRole]'s stdout → [RoleResult]. */
+    fun parseRole(stdout: String): RoleResult {
+        val parts = stdout.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("ROLE ") }
+            ?.split(' ')?.filter { it.isNotEmpty() } ?: return RoleResult.Unavailable
+        return when {
+            parts.size == 2 && parts[1] == "ok" -> RoleResult.AlreadyDevice
+            parts.size == 3 && parts[1] != "failed" -> RoleResult.Switched(parts[1], parts[2])
+            else -> RoleResult.Unavailable
+        }
+    }
+
     /** Single-quotes [s] for sh: `'` becomes `'\''`. */
     private fun quote(s: String) = "'" + s.replace("'", "'\\''") + "'"
 }

@@ -96,6 +96,33 @@ class UsbGadgetScriptTest {
 
     @Test fun resolveNode_blank_null() = assertNull(UsbGadgetScript.resolveNode("", mapOf("hidg0" to "")))
 
+    @Test fun parseGadget_lastGadgetLine() = assertEquals(
+        UsbGadgetScript.Gadget("/config/usb_gadget/g1", "/config/usb_gadget/g1/configs/b.1", "a600000.dwc3"),
+        UsbGadgetScript.parseGadget("noise\nGADGET /old /old/c u0\nGADGET /config/usb_gadget/g1 /config/usb_gadget/g1/configs/b.1 a600000.dwc3\n"),
+    )
+
+    @Test fun parseGadget_missingOrMalformed_null() {
+        assertNull(UsbGadgetScript.parseGadget(""))
+        assertNull(UsbGadgetScript.parseGadget("TEARDOWN ok\n"))
+        assertNull(UsbGadgetScript.parseGadget("GADGET /g /g/c\n"))
+        assertNull(UsbGadgetScript.parseGadget("GADGET /g /g/c u extra\n"))
+    }
+
+    @Test fun parseRole_switched() = assertEquals(
+        UsbGadgetScript.RoleResult.Switched("/sys/class/typec/port0", "host"),
+        UsbGadgetScript.parseRole("ROLE /sys/class/typec/port0 host\n"),
+    )
+
+    @Test fun parseRole_alreadyDevice() =
+        assertEquals(UsbGadgetScript.RoleResult.AlreadyDevice, UsbGadgetScript.parseRole("ROLE ok\n"))
+
+    @Test fun parseRole_noneFailedOrGarbage_unavailable() {
+        assertEquals(UsbGadgetScript.RoleResult.Unavailable, UsbGadgetScript.parseRole("ROLE none\n"))
+        assertEquals(UsbGadgetScript.RoleResult.Unavailable, UsbGadgetScript.parseRole("ROLE failed /sys/class/typec/port0\n"))
+        assertEquals(UsbGadgetScript.RoleResult.Unavailable, UsbGadgetScript.parseRole(""))
+        assertEquals(UsbGadgetScript.RoleResult.Unavailable, UsbGadgetScript.parseRole("sh: oops\n"))
+    }
+
     @Test fun exitToError() {
         assertEquals(UsbError.NO_HID_GADGET, UsbGadgetScript.exitToError(10))
         assertEquals(UsbError.NO_HID_GADGET, UsbGadgetScript.exitToError(11))
