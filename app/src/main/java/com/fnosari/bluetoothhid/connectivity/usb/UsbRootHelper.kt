@@ -4,7 +4,6 @@ import com.fnosari.bluetoothhid.connectivity.usb.UsbGadgetScript.Gadget
 import com.fnosari.bluetoothhid.connectivity.usb.UsbGadgetScript.RoleResult
 import java.io.File
 import java.io.FileDescriptor
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
@@ -28,13 +27,14 @@ import kotlin.system.exitProcess
  * writes to the real stdout.
  *
  * Threads (all but main are daemons): main reads stdin; a watcher polls the UDC
- * state, the Type-C data role and our config links; a reader discards keyboard LED
- * reports; a writer thread does each `write()` with a 1 s timeout; while a timed-out
- * write is still blocked (host not reading, e.g. asleep) later frames get
- * `ERR write timeout` at once, and when it finally completes an all-up report for the
+ * state, the Type-C data role and our config links; a writer thread does each
+ * `write()` with a 1 s timeout; while a timed-out write is still blocked (host not
+ * reading, e.g. asleep) later frames get `ERR write timeout` at once, and when it finally completes an all-up report for the
  * same node follows it (the app's own release already failed, so a key-down delivered
  * on resume would otherwise stay pressed).
  * Any throwable on any thread ends the helper through [fail], never past cleanup.
+ * Nothing reads `/dev/hidgN` (the descriptors have no output report): a read blocked
+ * across a UDC unbind/rebind panics GKI 6.6 kernels, see [UsbDescriptors.KEYBOARD].
  *
  * Exit: stdin EOF, a bad frame, a stdout write failure (app gone) or a fatal error
  * all go through [finish]/[fail], which run [cleanup] (keys up, role restore,
@@ -73,10 +73,6 @@ object UsbRootHelper {
     /** A write that timed out and is still blocked in the kernel; no new write until it ends. */
     private var stuck: Future<*>? = null          // writeLock
     private val budget = RetryBudget(clock = System::currentTimeMillis)
-    /** Guards [ledStream] so a close can't race the LED reader opening a node. */
-    private val ledLock = Any()
-    /** The keyboard node the LED reader has open; closed on cleanup and re-setup. */
-    private var ledStream: FileInputStream? = null   // ledLock
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -98,7 +94,6 @@ object UsbRootHelper {
         role = UsbGadgetScript.parseRole(runScript(UsbGadgetScript.forceDeviceRole()).second)
         nodes = resolveNodes(gadget!!) ?: fail(UsbError.SETUP_FAILED)
 
-        daemon("usb-helper-led") { discardLedReports() }
         daemon("usb-helper-watch") { watch(System.currentTimeMillis()) }
         val ready = nodes!!
         emit(HelperMessage.Ready(ready.keyboard, ready.pointer))
@@ -160,7 +155,6 @@ object UsbRootHelper {
             stopping = true
             // Skipped (immediate timeout) if a write is stuck; teardown then releases the keys.
             bestEffort("keys up") { nodes?.let { write(it.keyboard, ByteArray(UsbDescriptors.KEYBOARD_REPORT_LENGTH)) } }
-            bestEffort("led reader") { closeLedReader() }
             bestEffort("restore role") {
                 (role as? RoleResult.Switched)?.let { runScript(UsbGadgetScript.restoreRole(it.portDir, it.previousRole)) }
             }
@@ -253,7 +247,6 @@ object UsbRootHelper {
             if (!budget.tryAcquire()) return@synchronized false
             log("links gone, setting up again")
             reconfiguring = true
-            closeLedReader()   // the LED reader reopens the new keyboard node once reconfiguring ends
             try {
                 val (code, out) = runScript(UsbGadgetScript.setup())
                 val g = if (code == 0) UsbGadgetScript.parseGadget(out) else null
@@ -287,49 +280,6 @@ object UsbRootHelper {
             Thread.sleep(NODE_POLL_MS)
         }
         return Nodes(kbd, ptr)
-    }
-
-    /**
-     * Reads (and drops) LED output reports so the host never waits on the keyboard node.
-     * The open stream is kept in [ledStream] so cleanup and re-setup can close it (which
-     * ends a blocked read); the loop then reopens the current node.
-     */
-    private fun discardLedReports() {
-        val buf = ByteArray(64)
-        while (!stopping) {
-            val s = synchronized(ledLock) {
-                val path = nodes?.keyboard
-                if (stopping || reconfiguring || path == null) null
-                else try {
-                    FileInputStream(path).also { ledStream = it }
-                } catch (_: IOException) {
-                    null
-                }
-            }
-            if (s != null) {
-                try {
-                    while (!stopping && !reconfiguring && s.read(buf) >= 0) Unit
-                } catch (_: IOException) {
-                }
-                synchronized(ledLock) { if (ledStream === s) ledStream = null }
-                try {
-                    s.close()
-                } catch (_: IOException) {
-                }
-            }
-            Thread.sleep(POLL_MS)
-        }
-    }
-
-    private fun closeLedReader() {
-        synchronized(ledLock) {
-            val s = ledStream ?: return
-            ledStream = null
-            try {
-                s.close()
-            } catch (_: IOException) {
-            }
-        }
     }
 
     /** Runs [script] with `sh -c`; returns exit code (-1 on timeout) and stdout. Its stderr goes to ours. */

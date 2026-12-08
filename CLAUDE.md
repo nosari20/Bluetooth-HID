@@ -50,6 +50,7 @@ Windows: if a build fails with `AccessDeniedException` / `Unable to delete direc
 - USB mode needs `CONFIG_USB_CONFIGFS_F_HID`; most stock kernels lack it → `NO_HID_GADGET`.
 - System "touch feedback" off silences `performHapticFeedback`; Presenter uses `SlideVibrator` (media usage) instead.
 - A host paired while another HID app was active keeps that app's descriptor → reports ignored. Fix: unpair on both sides, pair again.
+- Never read /dev/hidgN: a read blocked across a UDC unbind/rebind panics GKI 6.6 kernels (f_hidg_read list corruption). The USB keyboard descriptor has no LED output report for that reason.
 - `DataStorePreferencesProvider` reads with `runBlocking` (ClassLock pattern) — fine for small reads, avoid in hot paths.
 
 Design history: `docs/superpowers/specs/` and `docs/superpowers/plans/` (historical, don't rewrite).

@@ -4,21 +4,27 @@ package com.fnosari.bluetoothhid.connectivity.usb
  * Report descriptors for the USB gadget functions.
  *
  * Kept separate from the Bluetooth `HIDDescriptor`: the keyboard is the standard
- * boot-protocol keyboard (no report ID) so BIOS and login screens accept it, and
- * USB hosts read descriptors at each enumeration, so there is no pairing cache to
- * protect. The pointer function carries the mouse and consumer collections, with
+ * boot-protocol keyboard (no report ID, no LED output report) so BIOS and login
+ * screens accept it, and USB hosts read descriptors at each enumeration, so there
+ * is no pairing cache to protect. The pointer function carries the mouse and consumer collections, with
  * report IDs 2 and 3 as in the Bluetooth descriptor.
  */
 object UsbDescriptors {
 
     private fun bytes(vararg v: Int) = ByteArray(v.size) { v[it].toByte() }
 
-    /** HID 1.11 Appendix B.1 boot keyboard, no report ID. */
+    /**
+     * HID 1.11 Appendix B.1 boot keyboard, no report ID, without its LED output report
+     * (the 5-bit LED usage field and its 3-bit padding). With no output report the host
+     * never sends caps/num lock state, so nothing has to read `/dev/hidgN`: a read blocked
+     * across a function disable (the USB HAL unbinding and rebinding the UDC) corrupts
+     * f_hid's request list and panics GKI 6.6 kernels (`f_hidg_read`, list_debug BUG).
+     * The 8-byte input report and the boot subclass/protocol are unchanged.
+     */
     val KEYBOARD: ByteArray = bytes(
         0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
-        0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x03, 0x95, 0x05, 0x75, 0x01,
-        0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02, 0x95, 0x01, 0x75, 0x03, 0x91, 0x03, 0x95, 0x06,
-        0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xC0
+        0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x03, 0x95, 0x06, 0x75, 0x08,
+        0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xC0
     )
 
     const val KEYBOARD_REPORT_LENGTH = 8
