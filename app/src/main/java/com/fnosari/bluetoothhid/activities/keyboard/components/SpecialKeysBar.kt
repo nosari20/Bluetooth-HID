@@ -1,8 +1,11 @@
 package com.fnosari.bluetoothhid.activities.keyboard.components
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -10,18 +13,32 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.fnosari.bluetoothhid.R
 import com.fnosari.bluetoothhid.connectivity.hid.HIDConsumer
 import com.fnosari.bluetoothhid.connectivity.hid.HIDKeys
 import com.fnosari.bluetoothhid.connectivity.hid.HIDModifiers
@@ -29,7 +46,7 @@ import com.fnosari.bluetoothhid.connectivity.hid.layouts.KeyboardLayout
 
 private data class KeyCap(val label: String, val usage: Int, val modifiers: Int = 0)
 
-/** Sticky modifiers, navigation/function keys, shortcuts and media keys. */
+/** Sticky modifiers, then one row of navigation, function, shortcut or media keys. */
 @Composable
 fun SpecialKeysBar(
     sticky: Int,
@@ -79,18 +96,56 @@ fun SpecialKeysBar(
         Icons.Rounded.SkipNext to HIDConsumer.NEXT
     )
 
+    var group by rememberSaveable { mutableStateOf(KeyGroup.NAV) }
+
+    // Two rows only: the phone keyboard takes ~40% of the screen and the text
+    // field needs the rest. Modifiers stay visible (sticky state); one key row
+    // shows the chosen group.
     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
         ScrollRow {
             for ((label, bit) in modifiers) {
                 FilterChip(selected = sticky and bit != 0, onClick = { onToggleSticky(bit) }, label = { Text(label) })
             }
         }
-        ScrollRow { for (k in nav) KeyButton(k.label) { onKey(k.usage) } }
-        ScrollRow { for (k in functions) KeyButton(k.label) { onKey(k.usage) } }
-        ScrollRow {
-            for (k in shortcuts) KeyButton(k.label) { onShortcut(k.usage, k.modifiers) }
-            for ((icon, usage) in media) {
-                FilledTonalIconButton(onClick = { onConsumer(usage) }) { Icon(icon, contentDescription = null) }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+            GroupPicker(group) { group = it }
+            ScrollRow {
+                when (group) {
+                    KeyGroup.NAV -> for (k in nav) KeyButton(k.label) { onKey(k.usage) }
+                    KeyGroup.FUNCTION -> for (k in functions) KeyButton(k.label) { onKey(k.usage) }
+                    KeyGroup.SHORTCUTS -> for (k in shortcuts) KeyButton(k.label) { onShortcut(k.usage, k.modifiers) }
+                    KeyGroup.MEDIA -> for ((icon, usage) in media) {
+                        FilledTonalIconButton(onClick = { onConsumer(usage) }) { Icon(icon, contentDescription = null) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class KeyGroup(@param:StringRes val label: Int) {
+    NAV(R.string.keyboard_keys_nav),
+    FUNCTION(R.string.keyboard_keys_function),
+    SHORTCUTS(R.string.keyboard_keys_shortcuts),
+    MEDIA(R.string.keyboard_keys_media),
+}
+
+@Composable
+private fun GroupPicker(group: KeyGroup, onPick: (KeyGroup) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val choose = stringResource(R.string.keyboard_keys_choose)
+    Box {
+        OutlinedButton(
+            onClick = { open = true },
+            contentPadding = PaddingValues(start = 12.dp, end = 4.dp),
+            modifier = Modifier.semantics { contentDescription = choose }
+        ) {
+            Text(stringResource(group.label), maxLines = 1)
+            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (g in KeyGroup.entries) {
+                DropdownMenuItem(text = { Text(stringResource(g.label)) }, onClick = { onPick(g); open = false })
             }
         }
     }

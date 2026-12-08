@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 - Runs on Android 13 (API 33) and newer instead of Android 16 only.
+- Keyboard screen fits smaller phones: special keys take two rows (modifiers, then navigation / F1–F12 / shortcuts / media picked from a menu) so the text field stays usable with the phone keyboard open; Clear is an ✕ in the field; the mode buttons no longer wrap.
 
 ### Fixed
 - USB mode on Windows PCs with an ADB driver installed for the phone: the driver took over the whole phone, so the keyboard never appeared. While USB mode is active the phone now uses the generic composite-gadget USB ID (1d6b:0104), and its own ID comes back when USB mode stops. adb keeps working.

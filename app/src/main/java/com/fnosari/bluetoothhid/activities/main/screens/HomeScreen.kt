@@ -91,7 +91,7 @@ fun HomeScreen(navController: NavController) {
                         Text(stringResource(usbErrorLabel(it)), color = MaterialTheme.colorScheme.error)
                     }
                     if (state is HIDState.Connected) {
-                        LayoutChip(layout) { service?.setLayoutForCurrentHost(it) }
+                        LayoutChip(layout, onPick = { service?.setLayoutForCurrentHost(it) })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         when (state) {

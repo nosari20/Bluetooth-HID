@@ -7,13 +7,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,17 +83,20 @@ fun KeyboardScreen(onBack: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+                // Mode labels keep their width (never wrap); the layout chip takes the rest and ellipsizes.
+                SingleChoiceSegmentedButtonRow {
                     SegmentedButton(
                         selected = live, onClick = { live = true },
-                        shape = SegmentedButtonDefaults.itemShape(0, 2)
-                    ) { Text(stringResource(R.string.keyboard_live)) }
+                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        icon = {}
+                    ) { Text(stringResource(R.string.keyboard_live), maxLines = 1, softWrap = false) }
                     SegmentedButton(
                         selected = !live, onClick = { live = false },
-                        shape = SegmentedButtonDefaults.itemShape(1, 2)
-                    ) { Text(stringResource(R.string.keyboard_block)) }
+                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        icon = {}
+                    ) { Text(stringResource(R.string.keyboard_block), maxLines = 1, softWrap = false) }
                 }
-                LayoutChip(layout) { service?.setLayoutForCurrentHost(it) }
+                LayoutChip(layout, onPick = { service?.setLayoutForCurrentHost(it) }, modifier = Modifier.weight(1f))
             }
             OutlinedTextField(
                 value = text,
@@ -98,24 +104,25 @@ fun KeyboardScreen(onBack: () -> Unit) {
                 placeholder = {
                     Text(stringResource(if (live) R.string.keyboard_hint_live else R.string.keyboard_hint_block))
                 },
-                minLines = 3,
+                trailingIcon = if (text.isEmpty()) null else {
+                    {
+                        IconButton(onClick = { text = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.keyboard_clear))
+                        }
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(horizontal = 16.dp)
                     .focusRequester(focus)
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 16.dp)
-            ) {
-                if (!live) {
-                    Button(
-                        onClick = { service?.typeText(text) },
-                        enabled = state is HIDState.Connected && text.isNotEmpty()
-                    ) { Text(stringResource(R.string.keyboard_send)) }
-                }
-                TextButton(onClick = { text = "" }) { Text(stringResource(R.string.keyboard_clear)) }
+            if (!live) {
+                Button(
+                    onClick = { service?.typeText(text) },
+                    enabled = state is HIDState.Connected && text.isNotEmpty(),
+                    modifier = Modifier.padding(start = 16.dp, top = 4.dp)
+                ) { Text(stringResource(R.string.keyboard_send)) }
             }
             SpecialKeysBar(
                 sticky = sticky,
