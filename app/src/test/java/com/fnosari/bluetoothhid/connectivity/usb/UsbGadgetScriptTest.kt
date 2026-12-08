@@ -61,10 +61,22 @@ class UsbGadgetScriptTest {
             .forEach { assertTrue(it, it.contains("[ -e") || it.contains("[ -L") || it.contains("2>/dev/null")) }
     }
 
-    @Test fun teardown_rebindsOnlyIfBound() {
+    @Test fun teardown_leavesGadgetBoundOrReportsIncomplete() {
+        // a crash between unbind and rebind (setup's or teardown's own) must not leave adb down
         val lines = UsbGadgetScript.teardown("/g", "/g/configs/b.1", "udc").lines()
-        lines.filter { it.contains("> \"\$G/UDC\"") }
-            .forEach { assertTrue(it, it.contains("[ -n \"\$B\" ]")) }
+        val rebind = lines.indexOfLast { it.contains("[ -z \"\$(cat \"\$G/UDC\" 2>/dev/null)\" ]") && it.contains("echo \"\$U\" > \"\$G/UDC\"") }
+        val check = lines.indexOfFirst { it.contains("[ -z \"\$(cat \"\$G/UDC\" 2>/dev/null)\" ]") && it.contains("TEARDOWN incomplete") && it.contains("exit 1") }
+        val ok = lines.indexOfFirst { it.contains("echo TEARDOWN ok") }
+        assertTrue(rebind >= 0); assertTrue(check > rebind); assertTrue(ok > check)
+    }
+
+    @Test fun setup_writesReportDescInOneWriteFromTempFile() {
+        // f_hid replaces the descriptor on every write(); printf may split at \012
+        val lines = UsbGadgetScript.setup().lines()
+        assertTrue(lines.none { it.contains("printf") && it.contains("report_desc") })
+        for (f in listOf(UsbGadgetScript.FUNC_KBD, UsbGadgetScript.FUNC_PTR))
+            assertTrue(f, lines.any { it.startsWith("cat \"${UsbGadgetScript.DESC_TMP}\" > \"\$G/functions/$f/report_desc\"") })
+        assertTrue(lines.any { it.contains(UsbGadgetScript.printfBytes(UsbDescriptors.POINTER) + " > \"${UsbGadgetScript.DESC_TMP}\"") })
     }
 
     @Test fun teardown_quotesArguments() {

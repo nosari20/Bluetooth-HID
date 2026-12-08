@@ -23,7 +23,13 @@ object UsbGadgetScript {
     /** Writing the UDC name back to bind the gadget with our functions failed. */
     const val EXIT_BIND_FAILED = 13
 
-    private const val KBD = "\"\$G/functions/$FUNC_KBD\""
+    /**
+     * Temp file the report descriptor is printf'd into, then copied with one `cat`:
+     * f_hid replaces the descriptor on every write() and printf may split at `\012`.
+     */
+    const val DESC_TMP = "/data/local/tmp/bthid_desc.\$\$"
+
+    private const val KBD ="\"\$G/functions/$FUNC_KBD\""
     private const val PTR = "\"\$G/functions/$FUNC_PTR\""
     private const val KBD_LINK = "\"\$C/$FUNC_KBD\""
     private const val PTR_LINK = "\"\$C/$FUNC_PTR\""
@@ -70,6 +76,7 @@ object UsbGadgetScript {
         "done",
         "[ -n \"\$C\" ] || exit 1",
         "bthid_rollback() {",
+        "  rm -f \"$DESC_TMP\"",
         "  [ -L $KBD_LINK ] && rm $KBD_LINK",
         "  [ -L $PTR_LINK ] && rm $PTR_LINK",
         "  [ -d $KBD ] && rmdir $KBD 2>/dev/null",
@@ -90,10 +97,18 @@ object UsbGadgetScript {
             "echo GADGET \"\$G\" \"\$C\" \"\$U\"",
         )).joinToString("\n", postfix = "\n")
 
-    private fun writeFunction(func: String, protocol: Int, subclass: Int, length: Int, desc: ByteArray) =
-        listOf("echo $protocol" to "protocol", "echo $subclass" to "subclass",
-            "echo $length" to "report_length", printfBytes(desc) to "report_desc")
-            .map { (cmd, attr) -> "$cmd > \"\$G/functions/$func/$attr\" || { bthid_rollback; exit 1; }" }
+    private fun writeFunction(func: String, protocol: Int, subclass: Int, length: Int, desc: ByteArray): List<String> {
+        val dir = "\"\$G/functions/$func"
+        val fail = "|| { bthid_rollback; exit 1; }"
+        return listOf(
+            "echo $protocol > $dir/protocol\" $fail",
+            "echo $subclass > $dir/subclass\" $fail",
+            "echo $length > $dir/report_length\" $fail",
+            "${printfBytes(desc)} > \"$DESC_TMP\" $fail",
+            "cat \"$DESC_TMP\" > $dir/report_desc\" $fail",
+            "rm -f \"$DESC_TMP\"",
+        )
+    }
 
     /**
      * Shared by [setup] (leftover cleanup) and [teardown]; uses `$G`, `$C`, `$U`.
@@ -115,17 +130,22 @@ object UsbGadgetScript {
 
     /**
      * Removes our symlinks from [configDir] and our function dirs from [gadgetDir];
-     * unbinds/rebinds (to [udc]) only if our links were present and the gadget was
-     * bound. Idempotent: running it with nothing of ours present changes nothing.
+     * unbinds/rebinds (to [udc]) around that only if our links were present and the
+     * gadget was bound. Then, if the gadget is left unbound for any reason (a crash
+     * between an unbind and its rebind, a failed rebind), binds it to [udc] so USB
+     * adb/MTP come back. Idempotent: a rerun only repeats that final bind if needed.
      *
-     * Stdout: `TEARDOWN ok` and exit 0 when both function dirs are gone, otherwise
-     * `TEARDOWN incomplete` and exit 1 (e.g. a link to them remains in another config).
+     * Stdout: `TEARDOWN ok` and exit 0 when both function dirs are gone and the gadget
+     * is bound, otherwise `TEARDOWN incomplete` and exit 1 (e.g. a link to them remains
+     * in another config, or binding [udc] was refused).
      */
     fun teardown(gadgetDir: String, configDir: String, udc: String): String = listOf(
         "G=${quote(gadgetDir)}",
         "C=${quote(configDir)}",
         "U=${quote(udc)}",
     ).plus(teardownBody()).plus(listOf(
+        "if [ -z \"\$(cat \"\$G/UDC\" 2>/dev/null)\" ]; then echo \"\$U\" > \"\$G/UDC\" 2>/dev/null; fi",
+        "if [ -z \"\$(cat \"\$G/UDC\" 2>/dev/null)\" ]; then echo TEARDOWN incomplete; exit 1; fi",
         "if [ -d $KBD ] || [ -d $PTR ]; then echo TEARDOWN incomplete; exit 1; fi",
         "echo TEARDOWN ok",
     )).joinToString("\n", postfix = "\n")
