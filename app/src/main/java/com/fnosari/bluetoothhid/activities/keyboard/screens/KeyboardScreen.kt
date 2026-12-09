@@ -1,5 +1,11 @@
 package com.fnosari.bluetoothhid.activities.keyboard.screens
 
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +54,7 @@ fun KeyboardScreen(onBack: () -> Unit) {
     val state = service.connectionState()
     val layout = service.currentLayout()
     var live by rememberSaveable { mutableStateOf(true) }
+    var hidden by rememberSaveable { mutableStateOf(false) }   // e.g. typing a password
     var text by remember { mutableStateOf("") }
     var sticky by remember { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
@@ -104,10 +111,22 @@ fun KeyboardScreen(onBack: () -> Unit) {
                 placeholder = {
                     Text(stringResource(if (live) R.string.keyboard_hint_live else R.string.keyboard_hint_block))
                 },
-                trailingIcon = if (text.isEmpty()) null else {
-                    {
-                        IconButton(onClick = { text = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.keyboard_clear))
+                // Hidden: dots on screen, and a password keyboard so the IME neither learns nor suggests the text.
+                visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = if (hidden) KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+                    else KeyboardOptions.Default,
+                trailingIcon = {
+                    Row {
+                        IconButton(onClick = { hidden = !hidden }) {
+                            Icon(
+                                if (hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                contentDescription = stringResource(if (hidden) R.string.keyboard_show_text else R.string.keyboard_hide_text)
+                            )
+                        }
+                        if (text.isNotEmpty()) {
+                            IconButton(onClick = { text = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.keyboard_clear))
+                            }
                         }
                     }
                 },
