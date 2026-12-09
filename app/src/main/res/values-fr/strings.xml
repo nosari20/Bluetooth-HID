@@ -70,6 +70,8 @@
     <string name="keyboard_hint_block">Écrivez le texte puis appuyez sur Envoyer</string>
     <string name="keyboard_send">Envoyer</string>
     <string name="keyboard_clear">Effacer</string>
+    <string name="keyboard_hide_text">Masquer le texte</string>
+    <string name="keyboard_show_text">Afficher le texte</string>
     <string name="keyboard_keys_nav">Touches</string>
     <string name="keyboard_keys_function">F1–F12</string>
     <string name="keyboard_keys_shortcuts">Raccourcis</string>

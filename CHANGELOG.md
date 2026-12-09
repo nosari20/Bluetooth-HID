@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- Keyboard: an eye button hides the text being typed (shown as dots, e.g. for passwords); the phone keyboard then switches to password mode, so it neither learns nor suggests what is typed.
+
 ## [1.2.0] - 2026-12-08
 
 ### Changed
