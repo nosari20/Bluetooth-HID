@@ -11,7 +11,7 @@ Everything needed to publish **Bluetooth HID** on Google Play. Listing texts and
 | Full description (≤4000) | `full_description.txt` (uses Play's `<b>` tags) |
 | App icon 512×512 | `images/icon.png` |
 | Feature graphic 1024×500 | `images/featureGraphic.png` |
-| Phone screenshots (2–8, 9:16) | `images/phoneScreenshots/1_home.png` … `7_settings.png` (1080×1920) |
+| Phone screenshots (2–8, 9:16) | `images/phoneScreenshots/1_home.png` … `8_usb.png` (1080×1920) |
 | Release notes (≤500) | `changelogs/<versionCode>.txt`. Play shows only the uploaded version's file, so it covers everything since the last **Play** release (`5.txt`: 1.0.1 → 1.3.0) |
 | Category | **Tools** |
 | Tags | Keyboard, Remote control, Productivity |
@@ -19,7 +19,7 @@ Everything needed to publish **Bluetooth HID** on Google Play. Listing texts and
 | Website | https://nosari20.github.io/apps/bluetooth-hid/ |
 | Privacy policy | https://nosari20.github.io/apps/bluetooth-hid/privacy/ (copy of `PRIVACY.md`, keep in sync) |
 
-Screenshots were captured on a Pixel 10 Pro XL (demo-mode status bar) and framed to 9:16, because raw 1080×2404 captures exceed Play's 2:1 aspect-ratio limit. `4_keyboard.png` predates 1.2.0 (old special-keys bar, no eye/clear icons); recapture it.
+Screenshots (1.3.0) were captured on the rooted `Pixel_API_36` emulator (Android 16, dark theme, demo-mode status bar) connected in USB mode, then framed to 9:16 by `tools/frame_screenshots.py`, because raw 1080×2400 captures exceed Play's 2:1 aspect-ratio limit.
 
 ## App content (Policy › App content)
 
@@ -65,10 +65,9 @@ The application ID `com.fnosari.bluetoothhid` cannot change after the first uplo
 
 ## Regenerating the screenshots
 
-1. Phone connected over adb, app in the state to capture, demo-mode status bar:
-   `adb shell settings put global sysui_demo_allowed 1`
-   `adb shell am broadcast -a com.android.systemui.demo -e command enter`
-   `adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 0930`
-2. `adb exec-out screencap -p > raw/<name>.png` for each screen. Use Keyboard **Block** mode for sample text, so nothing is sent to the computer.
-3. Frame each capture at 1080×1920 with a title above the phone (teal `#0D9488` background, white title, `#CCFBF1` subtitle).
-4. Never publish the *Hosts* screen: it lists your other Bluetooth devices and their MAC addresses.
+1. Rooted emulator with USB gadget support (`Pixel_API_36`: userdebug image with Magisk, `CONFIG_USB_CONFIGFS_F_HID` and `dummy_udc`). In the AVD's `config.ini` set `hw.keyboard=no`, otherwise Gboard shows only a floating handle.
+2. Prepare it (as root via `adb root`): `cmd uimode night yes`; demo-mode status bar (`settings put global sysui_demo_allowed 1`, then `am broadcast -a com.android.systemui.demo -e command enter`, `clock -e hhmm 0930`, `network -e wifi show -e level 4 -e fully true`, `network -e mobile hide`, `notifications -e visible false`). An emulator gadget `g1` has no function: give it a stand-in (`acm.gs0` linked in `configs/b.1`, bound to `dummy_udc.0`) so the helper has a gadget to extend.
+3. In the app: Hosts › USB cable › Connect (the dummy UDC enumerates locally, nothing reaches a computer), host layout French AZERTY (Windows), Keyboard in **Block** mode.
+4. `adb exec-out screencap -p > raw/<name>.png` for each capture named in `tools/frame_screenshots.py` (`home`, `presenter`, `presenter_locked`, `keyboard`, `password`, `mouse`, `layout_picker`, `usb_hosts`).
+5. `python tools/frame_screenshots.py raw fastlane/metadata/android/en-US/images/phoneScreenshots` (Pillow; Segoe UI fonts from Windows). Titles and subtitles are in the script.
+6. Never publish a *Hosts* screen with paired devices: it lists your other Bluetooth devices and their MAC addresses. The emulator has none.
