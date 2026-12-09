@@ -1,0 +1,6 @@
+• Now runs on Android 13 and newer (was Android 16 only)
+• Hide the text you type with the eye button, handy for passwords
+• Keyboard screen fits smaller phones
+• New for rooted phones: USB mode types and moves the mouse over a USB cable, for computers without Bluetooth
+• Fixed: Scan & type crash on Android 17
+• Fixed: sending could stop until the app was restarted

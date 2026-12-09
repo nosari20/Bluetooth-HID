@@ -12,14 +12,14 @@ Everything needed to publish **Bluetooth HID** on Google Play. Listing texts and
 | App icon 512×512 | `images/icon.png` |
 | Feature graphic 1024×500 | `images/featureGraphic.png` |
 | Phone screenshots (2–8, 9:16) | `images/phoneScreenshots/1_home.png` … `7_settings.png` (1080×1920) |
-| Release notes (≤500) | `changelogs/1.txt` (file name = `versionCode`) |
+| Release notes (≤500) | `changelogs/<versionCode>.txt`. Play shows only the uploaded version's file, so it covers everything since the last **Play** release (`5.txt`: 1.0.1 → 1.3.0) |
 | Category | **Tools** |
 | Tags | Keyboard, Remote control, Productivity |
 | Contact email | *(required — your support address)* |
 | Website | https://nosari20.github.io/apps/bluetooth-hid/ |
 | Privacy policy | https://nosari20.github.io/apps/bluetooth-hid/privacy/ (copy of `PRIVACY.md`, keep in sync) |
 
-Screenshots were captured on a Pixel 10 Pro XL (demo-mode status bar) and framed to 9:16, because raw 1080×2404 captures exceed Play's 2:1 aspect-ratio limit.
+Screenshots were captured on a Pixel 10 Pro XL (demo-mode status bar) and framed to 9:16, because raw 1080×2404 captures exceed Play's 2:1 aspect-ratio limit. `4_keyboard.png` predates 1.2.0 (old special-keys bar, no eye/clear icons); recapture it.
 
 ## App content (Policy › App content)
 
@@ -27,7 +27,7 @@ Screenshots were captured on a Pixel 10 Pro XL (demo-mode status bar) and framed
 
 **Ads** — No, the app contains no ads.
 
-**App access** — All functionality is available without an account. Note for reviewers: *"Pair the phone with a computer via Hosts › Pair new host to use typing, mouse and presenter features."*
+**App access** — All functionality is available without an account. Note for reviewers: *"Pair the phone with a computer via Hosts › Pair new host to use typing, mouse and presenter features. USB mode appears only on rooted phones and is optional; every feature also works over Bluetooth without root."*
 
 **Content rating** (IARC questionnaire) — Category *Utility, productivity, communication or other*. Answer **No** to every content question (violence, sexuality, language, controlled substances, gambling, user interaction/sharing, location sharing, digital purchases). Expected rating: **Everyone / PEGI 3**.
 
@@ -51,7 +51,7 @@ Not needed. Since 1.0.1 the app has **no foreground service** and no `FOREGROUND
 
 ### Permissions
 
-No restricted permissions (SMS, call log, location, accessibility, all-files) are used, so no extra declaration forms are needed. Nearby devices (Bluetooth) and Camera are standard runtime permissions explained in [PRIVACY.md](../PRIVACY.md).
+No restricted permissions (SMS, call log, location, accessibility, all-files) are used, so no extra declaration forms are needed. Root detection uses `<queries>` for three named packages (Magisk, KernelSU, APatch), not `QUERY_ALL_PACKAGES`, so no package-visibility declaration is needed. USB mode runs `su` only after the user taps Connect on the USB cable host. Nearby devices (Bluetooth) and Camera are standard runtime permissions explained in [PRIVACY.md](../PRIVACY.md).
 
 ## Release checklist
 

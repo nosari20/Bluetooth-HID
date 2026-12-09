@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-09
+
 ### Added
 - Keyboard: an eye button hides the text being typed (shown as dots, e.g. for passwords); the phone keyboard then switches to password mode, so it neither learns nor suggests what is typed.
 
@@ -53,7 +55,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Foreground service keeping the connection across screens; auto-reconnect to the last host; follows Bluetooth on/off.
 - English and French UI; per-app language setting.
 
-[Unreleased]: ../../compare/v1.2.0...HEAD
+[Unreleased]: ../../compare/v1.3.0...HEAD
+[1.3.0]: ../../compare/v1.2.0...v1.3.0
 [1.2.0]: ../../compare/v1.1.0...v1.2.0
 [1.1.0]: ../../compare/v1.0.1...v1.1.0
 [1.0.1]: ../../compare/v1.0.0...v1.0.1
